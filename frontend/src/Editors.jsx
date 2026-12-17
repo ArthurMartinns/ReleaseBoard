@@ -1,0 +1,434 @@
+import { useState } from "react";
+import { FolderGit2, Plus, Trash2 } from "lucide-react";
+import { Report } from "./History";
+
+const blankRule = { pattern: "", source: "CI", check: "" };
+const blankResult = { check: "", outcome: "PASSED", reference: "" };
+const sources = { ci: "Integração contínua", manual: "Teste manual" };
+const exampleRules = [
+  { pattern: "src/auth/**", source: "CI", check: "auth" },
+  { pattern: "src/auth/**", source: "MANUAL", check: "guest-login" },
+];
+
+export function Repositories({ repos, go, history }) {
+  const [query, setQuery] = useState("");
+  const rows = repos.filter((r) =>
+    r.name.toLowerCase().includes(query.toLowerCase()),
+  );
+  return (
+    <div className="grid gap-4">
+      <input
+        aria-label="Buscar repositório"
+        value={query}
+        placeholder="Buscar repositório"
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {!rows.length && <p className="muted">Nenhum repositório encontrado.</p>}
+      {rows.map((repo) => {
+        const count = history.filter((r) => r.repository === repo.name).length;
+        return (
+          <section
+            className="panel flex items-center flex-wrap justify-between gap-4"
+            key={repo.name}
+          >
+            <div className="min-w-0">
+              <h2 className="flex items-center gap-2 wrap-anywhere">
+                <FolderGit2 size={18} className="text-teal-300 shrink-0" />
+                {repo.name}
+              </h2>
+              <p className="muted mt-2">
+                {repo.rules.length}{" "}
+                {repo.rules.length === 1 ? "regra" : "regras"} · {count}{" "}
+                {count === 1 ? "avaliação" : "avaliações"}
+              </p>
+            </div>
+            <div className="flex gap-2 flex-wrap">
+              <button className="btn" onClick={() => go(4, { repo })}>
+                Editar regras
+              </button>
+              <button
+                className="btn"
+                onClick={() => go(2, { name: repo.name })}
+              >
+                Avaliar PR
+              </button>
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function Fields({ items, update, rules = false, checks = [], listId }) {
+  const blank = rules ? blankRule : blankResult;
+  function change(i, key, value) {
+    update(items.map((row, j) => (i === j ? { ...row, [key]: value } : row)));
+  }
+  return (
+    <div className="grid gap-3 min-w-0">
+      {!rules && (
+        <datalist id={listId}>
+          {checks.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+      )}
+      {items.map((item, i) => (
+        <div
+          key={i}
+          className="grid gap-2 items-end border-b border-zinc-800 pb-4 xl:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)_auto]"
+        >
+          {rules ? (
+            <>
+              <label>
+                Caminho
+                <input
+                  required
+                  placeholder="src/auth/**"
+                  value={item.pattern}
+                  onChange={(e) => change(i, "pattern", e.target.value)}
+                />
+              </label>
+              <label>
+                Fonte
+                <select
+                  value={item.source}
+                  onChange={(e) => change(i, "source", e.target.value)}
+                >
+                  <option>CI</option>
+                  <option value="MANUAL">Manual</option>
+                </select>
+              </label>
+              <label>
+                Verificação
+                <input
+                  required
+                  value={item.check}
+                  placeholder="auth"
+                  onChange={(e) => change(i, "check", e.target.value)}
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label>
+                Verificação
+                <input
+                  required
+                  list={listId}
+                  value={item.check}
+                  onChange={(e) => change(i, "check", e.target.value)}
+                />
+              </label>
+              <label>
+                Resultado
+                <select
+                  value={item.outcome}
+                  onChange={(e) => change(i, "outcome", e.target.value)}
+                >
+                  <option value="PASSED">Passou</option>
+                  <option value="FAILED">Falhou</option>
+                </select>
+              </label>
+              <label>
+                Referência
+                <input
+                  required
+                  placeholder="Link ou registro"
+                  value={item.reference}
+                  onChange={(e) => change(i, "reference", e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <button
+            type="button"
+            className="btn justify-self-end p-3"
+            aria-label="Remover linha"
+            onClick={() => update(items.filter((_, j) => j !== i))}
+          >
+            <Trash2 size={16} />
+          </button>
+        </div>
+      ))}
+      <button
+        className="btn justify-self-start"
+        type="button"
+        onClick={() => update([...items, blank])}
+      >
+        <Plus size={15} />
+        {rules ? "Adicionar regra" : "Adicionar evidência"}
+      </button>
+    </div>
+  );
+}
+
+export function RuleEditor({ repo, repos, save, execute, changed, go }) {
+  const [name, setName] = useState(repo?.name ?? "");
+  const [rules, setRules] = useState(repo?.rules ?? [blankRule]);
+  function submit(e) {
+    e.preventDefault();
+    execute(async () => {
+      if (!repo && repos.some((r) => r.name === name))
+        throw Error("Repositório existente. Use Editar regras.");
+      if (!rules.length) throw Error("Adicione pelo menos uma regra.");
+      if (repo && !confirm("Substituir as regras de " + name + "?")) return;
+      await save({
+        name,
+        rules: rules.map((r) => ({
+          ...r,
+          pattern: r.pattern.trim(),
+          check: r.check.trim(),
+        })),
+      });
+    });
+  }
+  return (
+    <form className="panel grid gap-6" onSubmit={submit}>
+      <label>
+        Repositório
+        <input
+          required
+          pattern="[a-zA-Z0-9_\-]+"
+          maxLength={222}
+          placeholder="minha-api"
+          readOnly={!!repo}
+          value={name}
+          onChange={(e) => {
+            changed();
+            setName(e.target.value);
+          }}
+        />
+      </label>
+      <div>
+        <h2>Regras de verificação</h2>
+        <p className="muted mt-1">
+          Use um arquivo exato ou termine o diretório com /** para incluir
+          subpastas.
+        </p>
+      </div>
+      {!repo && (
+        <button
+          type="button"
+          className="text-teal-300 justify-self-start"
+          onClick={() => {
+            if (
+              rules.some((r) => r.pattern || r.check) &&
+              !confirm("Substituir o rascunho pelas regras de exemplo?")
+            )
+              return;
+            changed();
+            setName(name || "demo");
+            setRules(exampleRules);
+          }}
+        >
+          Usar regras de exemplo
+        </button>
+      )}
+      <Fields
+        items={rules}
+        rules
+        update={(v) => {
+          changed();
+          setRules(v);
+        }}
+      />
+      <div className="flex flex-wrap gap-3">
+        <button className="primary">Salvar regras</button>
+        <button className="btn" type="button" onClick={() => go(1)}>
+          Cancelar
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function draftFrom(pr) {
+  const d = { number: pr?.number ?? "", files: pr?.files.join("\n") ?? "" };
+  for (const key in sources) {
+    d[key + "Enabled"] = !pr || pr[key] != null;
+    d[key] = Object.entries(pr?.[key] ?? {}).map(([check, result]) => ({
+      check,
+      ...result,
+    }));
+  }
+  return d;
+}
+
+function results(d, key) {
+  if (!d[key + "Enabled"]) return null;
+  const entries = d[key].map((r) => [
+    r.check.trim(),
+    { outcome: r.outcome, reference: r.reference.trim() },
+  ]);
+  if (new Set(entries.map(([check]) => check)).size !== entries.length)
+    throw Error("Verificação repetida em " + sources[key]);
+  return Object.fromEntries(entries);
+}
+
+export function Review({ initial, repos, evaluate, execute, changed, go }) {
+  const [name, setName] = useState(initial.name ?? repos[0]?.name);
+  const [draft, setDraft] = useState(() => draftFrom(initial.pr));
+  const [report, setReport] = useState();
+  const repo = repos.find((r) => r.name === name);
+  if (!repo)
+    return (
+      <section className="panel">
+        <p className="mb-4">
+          Cadastre as regras de um repositório para avaliar seu primeiro PR.
+        </p>
+        <button className="primary" onClick={() => go(4)}>
+          Novo repositório
+        </button>
+      </section>
+    );
+  function change(key, value) {
+    changed();
+    setReport(null);
+    setDraft({ ...draft, [key]: value });
+  }
+  function submit(e) {
+    e.preventDefault();
+    const preview = e.nativeEvent.submitter?.value !== "save";
+    execute(async () => {
+      const files = draft.files
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (!files.length) throw Error("Informe pelo menos um caminho.");
+      const pr = {
+        number: Number(draft.number),
+        files,
+        ci: results(draft, "ci"),
+        manual: results(draft, "manual"),
+        note: draft.note?.trim() || null,
+      };
+      const data = await evaluate(name, pr, preview);
+      if (preview) setReport(data);
+    });
+  }
+  return (
+    <div className="grid xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-5 items-start">
+      <form className="panel grid gap-5" onSubmit={submit}>
+        <div className="grid sm:grid-cols-[1fr_8rem] gap-3">
+          <label>
+            Repositório
+            <select
+              value={name}
+              onChange={(e) => {
+                if (
+                  (draft.files ||
+                    draft.note ||
+                    draft.number ||
+                    draft.ci.length ||
+                    draft.manual.length) &&
+                  !confirm("Trocar de repositório e limpar o formulário?")
+                )
+                  return;
+                changed();
+                setReport(null);
+                setName(e.target.value);
+                setDraft(draftFrom());
+              }}
+            >
+              {repos.map((r) => (
+                <option key={r.name}>{r.name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Número do PR
+            <input
+              required
+              type="number"
+              min="1"
+              max="2147483647"
+              value={draft.number}
+              onChange={(e) => change("number", e.target.value)}
+            />
+          </label>
+        </div>
+        <label>
+          Arquivos alterados, um por linha
+          <textarea
+            required
+            rows={4}
+            placeholder="src/auth/permissions.ts"
+            value={draft.files}
+            onChange={(e) => change("files", e.target.value)}
+          />
+        </label>
+        {Object.entries(sources).map(([key, title]) => (
+          <div className="grid gap-3 min-w-0" key={key}>
+            <div className="flex flex-wrap justify-between gap-2 items-center">
+              <h2>{title}</h2>
+              <label className="flex gap-2">
+                <input
+                  type="checkbox"
+                  checked={draft[key + "Enabled"]}
+                  onChange={(e) => change(key + "Enabled", e.target.checked)}
+                />
+                Disponível
+              </label>
+            </div>
+            {draft[key + "Enabled"] && (
+              <Fields
+                items={draft[key]}
+                update={(v) => change(key, v)}
+                listId={key}
+                checks={[
+                  ...new Set(
+                    repo.rules
+                      .filter((r) => r.source.toLowerCase() === key)
+                      .map((r) => r.check),
+                  ),
+                ]}
+              />
+            )}
+          </div>
+        ))}
+        <label>
+          Nota da revisão (opcional)
+          <textarea
+            rows={3}
+            maxLength={2000}
+            placeholder="O que foi testado? Há algo a acompanhar?"
+            value={draft.note ?? ""}
+            onChange={(e) => change("note", e.target.value)}
+          />
+        </label>
+        <div className="flex flex-wrap gap-3">
+          <button className="btn" value="preview">
+            Prévia
+          </button>
+          <button className="primary" value="save">
+            Registrar avaliação
+          </button>
+        </div>
+      </form>
+      <aside className="grid gap-4 min-w-0">
+        {report && (
+          <>
+            <p className="text-amber-300">Prévia sem gravação</p>
+            <Report report={report} pr={draft} />
+          </>
+        )}
+        <section className="panel wrap-anywhere">
+          <h2>Regras de {name}</h2>
+          {repo.rules.map((r, i) => (
+            <div key={i} className="mt-4 wrap-anywhere">
+              <p>
+                {r.check} · {r.source}
+              </p>
+              <code className="muted">{r.pattern}</code>
+            </div>
+          ))}
+          <button className="btn mt-5" onClick={() => go(4, { repo })}>
+            Editar regras
+          </button>
+        </section>
+      </aside>
+    </div>
+  );
+}
