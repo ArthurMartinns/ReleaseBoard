@@ -33,8 +33,14 @@ public final class Evidence {
     }
 
     public record PullRequest(int number, List<String> files,
-                              Map<String, Result> ci, Map<String, Result> manual) {
+                              Map<String, Result> ci, Map<String, Result> manual, String note) {
+        public PullRequest(int number, List<String> files, Map<String, Result> ci, Map<String, Result> manual) {
+            this(number, files, ci, manual, null);
+        }
+
         public PullRequest {
+            note = note == null || note.isBlank() ? null : note.strip();
+            require(note == null || note.length() <= 2000 && !note.contains("\0"), "Nota inválida");
             require(number > 0 && files != null && files.stream().allMatch(Evidence::validPath),
                     "Informe número positivo e caminhos relativos");
             files = files.stream().distinct().sorted().toList();

@@ -1,0 +1,89 @@
+package dev.releaseboard;
+
+import jakarta.persistence.*;
+import java.security.Principal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+import org.springframework.data.repository.CrudRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@Entity
+@Table(name="rb_evaluation", indexes=@Index(columnList="username,id"))
+class Evaluation {
+    @Id @GeneratedValue Long id;
+    @Column(nullable=false) String username;
+    Instant recordedAt;
+    String repository;
+    int prNumber;
+    int checks;
+    int pending;
+    @JdbcTypeCode(SqlTypes.JSON)
+    Snapshot snapshot;
+
+    record Snapshot(Evidence.PullRequest pr, RepositoryApi.Report report) {}
+
+    protected Evaluation() {}
+
+    Evaluation(String username, Evidence.PullRequest pr, RepositoryApi.Report report) {
+        this.username = username;
+        recordedAt = Instant.now();
+        repository = report.repository();
+        prNumber = pr.number();
+        checks = report.findings().size();
+        pending = (int) report.findings().stream().filter(f -> f.state() != Evidence.State.PASSED).count();
+        snapshot = new Snapshot(pr, report);
+    }
+}
+
+interface Evaluations extends CrudRepository<Evaluation, Long> {
+    record Summary(Long id, String repository, int prNumber, Instant recordedAt, int checks, int pending) {}
+    List<Summary> findByUsernameOrderByIdDesc(String username);
+    Optional<Evaluation> findByIdAndUsername(Long id, String username);
+    Optional<Evaluation> findFirstByUsernameAndRepositoryAndPrNumberAndIdLessThanOrderByIdDesc(
+            String username, String repository, int prNumber, Long id);
+}
+
+@RestController
+class WorkspaceApi {
+    private final Repositories repositories;
+    private final Evaluations evaluations;
+
+    WorkspaceApi(Repositories repositories, Evaluations evaluations) {
+        this.repositories = repositories;
+        this.evaluations = evaluations;
+    }
+
+    record Repo(String name, List<Evidence.Rule> rules) {}
+
+    @GetMapping("/api/repositories")
+    List<Repo> repositories(Principal owner) {
+        return repositories.findByNameStartingWithOrderByName(owner.getName() + ":")
+                .stream().map(r -> new Repo(r.shortName(), r.rules())).toList();
+    }
+
+    @GetMapping("/api/history")
+    List<Evaluations.Summary> history(Principal owner) {
+        return evaluations.findByUsernameOrderByIdDesc(owner.getName());
+    }
+
+    record Previous(Long id, Instant recordedAt, List<Evidence.Finding> findings) {}
+    record Detail(Evidence.PullRequest pr, RepositoryApi.Report report, String author,
+                  Instant recordedAt, Previous previous) {}
+
+    @GetMapping("/api/history/{id}")
+    Detail detail(@PathVariable Long id, Principal owner) {
+        var current = evaluations.findByIdAndUsername(id, owner.getName())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        var previous = evaluations.findFirstByUsernameAndRepositoryAndPrNumberAndIdLessThanOrderByIdDesc(
+                        owner.getName(), current.repository, current.prNumber, id)
+                .map(e -> new Previous(e.id, e.recordedAt, e.snapshot.report().findings()))
+                .orElse(null);
+        return new Detail(current.snapshot.pr(), current.snapshot.report(), current.username,
+                current.recordedAt, previous);
+    }
+}

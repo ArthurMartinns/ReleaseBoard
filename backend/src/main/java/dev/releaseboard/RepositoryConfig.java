@@ -25,6 +25,10 @@ class RepositoryConfig {
         this.rules = List.copyOf(rules);
     }
 
+    String shortName() {
+        return name.substring(name.indexOf(':') + 1);
+    }
+
     List<Evidence.Rule> rules() {
         return rules;
     }
