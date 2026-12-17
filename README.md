@@ -3,32 +3,75 @@
 O backend identifica verificações exigidas pelos arquivos de um PR e explica quais têm evidência. O escopo segue a [direção B da análise estratégica](docs/analise-estrategica.md). O [plano original](docs/plano-de-produto.md) e a [especificação v0.1](docs/especificacao-tecnica-v0.1.md) descrevem uma proposta mais ampla.
 
 - `backend/` contém o projeto Maven, exemplos e testes.
-- `frontend/` fica reservado para uma etapa futura.
+- `frontend/` contém a interface React em português. O Maven executa o build do Vite com Tailwind CSS e inclui a interface no JAR.
 
 ## Executar localmente
 
-Use JDK 21, Maven 3.9 e PostgreSQL (testado com 18). Em PowerShell, a partir da raiz, use um banco exclusivo de desenvolvimento. Se preferir criar um banco descartável com Docker, execute a primeira linha com o Docker ativo e aguarde o PostgreSQL iniciar.
+Use JDK 21, Maven 3.9, Node.js 22.12+ com npm e PostgreSQL 18. No Windows, com os binários do PostgreSQL instalados, execute no PowerShell a partir da raiz
 
 ```powershell
-docker run --rm -d --name rb-local -p 127.0.0.1:55432:5432 -e POSTGRES_USER=releaseboard -e POSTGRES_PASSWORD=releaseboard -e POSTGRES_DB=releaseboard postgres:18
 cd backend
-$env:DB_URL = "jdbc:postgresql://127.0.0.1:55432/releaseboard"
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\postgres.ps1
 mvn spring-boot:run
 ```
 
-Para PostgreSQL já instalado, crie o banco e informe `DB_URL`, `DB_USER` e `DB_PASSWORD` antes de iniciar. Os padrões são `jdbc:postgresql://localhost:5432/releaseboard`, usuário e senha `releaseboard`. Use essas credenciais apenas em ambiente descartável. O Hibernate cria ou atualiza a tabela a partir da entidade com `ddl-auto=update`. O usuário precisa de permissão para isso. A API escuta em 127.0.0.1 sem autenticação. Ctrl+C encerra a aplicação. Para descartar o contêiner e os dados do exemplo, use `docker stop rb-local`.
+O script inicia o banco em 127.0.0.1:55432 e pode ser repetido após reiniciar o computador. Ele usa uma instância própria em `backend/data/pg18` e gera credenciais em `backend/data/pg-admin.key` e `backend/data/postgres.properties`. Mantenha esses arquivos privados e fora do Git. Não remova a pasta `data`. Para parar, encerre primeiro o backend e execute o mesmo script com `-Stop`.
 
+A aplicação atende em http://127.0.0.1:8080/. Execute uma única instância do backend nessa porta. O Flyway aplica as versões em `backend/src/main/resources/db/migration` e o Hibernate valida o esquema. H2 está restrito ao classpath de teste e importação.
+
+### Docker ou servidor externo
+
+Como alternativa ao script, com o Docker ativo, defina `DB_PASSWORD` no ambiente e rode `docker compose up -d --wait` na raiz. Inicie o Maven no mesmo ambiente, a partir de `backend/`. O volume do Compose é independente do banco do script. As duas opções usam a mesma porta. Para outro servidor, configure `DB_URL`, `DB_USER` e `DB_PASSWORD` apontando a um banco exclusivo vazio ou gerenciado pelas migrations do ReleaseBoard.
+
+### Importação única do H2 local
+
+A instalação migrada já contém os dados no PostgreSQL. O original e sua cópia ficam em `backend/data/releaseboard.mv.db` e `backend/data/backups/pre-postgres.mv.db`. Eles representam o estado anterior à migração e não recebem novos dados.
+
+Para repetir a importação em uma instalação nova com o script acima, mantenha o backend desligado, use uma cópia do H2 feita com o banco fechado e um destino vazio. Em `backend/`, defina `$env:RB_H2_BACKUP="data/backups/pre-postgres"` sem a extensão e execute `mvn "-Dtest=LegacyImportTest" test`. Ao terminar, execute `Remove-Item Env:RB_H2_BACKUP`. O importador usa as credenciais padrão do H2 antigo, exige tabelas vazias, verifica os registros e ajusta as sequências em uma transação.
+## Frontend React
+
+O código está em `frontend/src/`. O arquivo `main.jsx` monta o React, `App.jsx` controla acesso e sessão, `Workspace.jsx` organiza a navegação, `Editors.jsx` contém os formulários e `History.jsx` contém o painel, o histórico e os relatórios. O Tailwind 4 é compilado pelo plugin do Vite a partir de `styles.css` e das classes nos componentes.
+
+O Maven instala as dependências e compila o frontend automaticamente. Para desenvolver com atualização instantânea, mantenha o backend ativo e execute em outro terminal, a partir da raiz
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Abra o endereço indicado pelo Vite. O proxy de `/api` usa o backend na porta 8080. O comando `npm run build` gera `frontend/dist/`.
+## Contas locais
+
+Clique em **Criar conta** no primeiro acesso. Use um nome com 3 a 32 letras ASCII, números, hífens ou sublinhados e senha com pelo menos 10 caracteres e até 72 bytes. O cadastro é aberto no servidor local. As senhas são armazenadas com BCrypt. Use **Sair** para encerrar a sessão.
+
+Cada conta tem regras próprias. Configurações anteriores à autenticação permanecem no banco sem proprietário e não são exibidas. Recrie as regras na conta desejada. Não há recuperação de senha nem compartilhamento entre contas.
+
+## Avaliar no navegador
+
+1. Entre em http://127.0.0.1:8080/ e escolha **Novo repositório**, **Usar regras de exemplo** e **Salvar regras**.
+2. Selecione **Avaliar PR**, informe o número 42 e o arquivo `src/auth/permissions.ts`. Adicione uma evidência de integração contínua chamada `auth`, com referência `local/run/7`.
+3. Escolha **Prévia** para conferir o resultado sem gravar. **Registrar avaliação** salva os dados enviados, o relatório e a data. Não inclua segredos nas referências.
+4. Use **Reavaliar PR**, adicione o teste manual `guest-login` com uma referência e registre novamente. As duas avaliações ficam no histórico. A visão geral considera a última de cada par de repositório e número de PR. Um PR sem regras aplicáveis não conta como aprovado.
+
+A sessão é obrigatória. O GET em `/api/repositories` lista os repositórios da conta e `/api/repositories/{name}` retorna as regras. O POST em `/api/repositories/{name}/preview` recebe `rules` e `pr` sem salvar. A nota opcional `note` aceita até 2.000 caracteres no PR. Cada revisão guarda o autor, o horário e a nota. A reavaliação inicia com a nota em branco. O GET em `/api/history` lista resumos do mais recente ao mais antigo e `/api/history/{id}` retorna o relatório e a avaliação anterior do mesmo PR, quando houver. A interface destaca mudanças nas exigências, nos resultados e nas referências.
 ## Reproduzir o exemplo
 
-Em outro PowerShell, a partir da raiz, execute
+Use uma conta já criada. A partir da raiz, no PowerShell, execute
 
 ```powershell
 cd backend
-$url = "http://127.0.0.1:8080/api/repositories/demo"
-curl.exe -i -X PUT -H "Content-Type: application/json" --data-binary "@examples/rules.json" $url
-curl.exe -H "Content-Type: application/json" --data-binary "@examples/pr.json" "$url/evaluations"
+$base = "http://127.0.0.1:8080/api"
+$token = Invoke-RestMethod "$base/session" -SessionVariable session
+$cred = Get-Credential -Message "Conta local do ReleaseBoard"
+Invoke-RestMethod "$base/login" -WebSession $session -Method Post -Headers @{"X-CSRF-TOKEN"=$token.csrf} -Body @{username=$cred.UserName;password=$cred.GetNetworkCredential().Password}
+$token = Invoke-RestMethod "$base/session" -WebSession $session
+$headers = @{"X-CSRF-TOKEN"=$token.csrf}
+$url = "$base/repositories/demo"
+Invoke-RestMethod $url -Method Put -WebSession $session -Headers $headers -ContentType application/json -InFile examples/rules.json
+Invoke-RestMethod "$url/evaluations" -Method Post -WebSession $session -Headers $headers -ContentType application/json -InFile examples/pr.json
+Invoke-RestMethod "$base/logout" -Method Post -WebSession $session -Headers $headers
 ```
-
 O PUT cria o repositório local ou substitui todas as regras (204). Use um identificador com letras ASCII, números, hífen ou sublinhado. A lista deve ser não vazia e sem duplicatas. Cada regra exige uma verificação. Para exigir duas, repita o padrão com fontes ou nomes diferentes.
 
 ```json
@@ -38,7 +81,7 @@ O PUT cria o repositório local ou substitui todas as regras (204). Use um ident
 ]
 ```
 
-O POST avalia o PR informado sem gravá-lo. Repositório desconhecido retorna 404. Padrão inválido ou resultado sem referência retorna 400.
+O POST em `/evaluations` usa as regras salvas e grava uma nova avaliação no histórico da conta. Repositório desconhecido retorna 404. Padrão inválido ou resultado sem referência retorna 400.
 
 ```json
 {
@@ -87,22 +130,7 @@ Cada fonte usa o nome exato da verificação como chave. Informe um resultado po
 
 ## Testar e empacotar
 
-Execute em `backend/`. Sem RB_TEST_DB, apenas o núcleo é testado e o teste de integração é ignorado.
-
-```powershell
-mvn test
-mvn clean verify
-```
-
-Para incluir o teste Spring MVC com PostgreSQL, configure as mesmas variáveis de conexão em um banco de teste. O teste grava um repositório com identificador aleatório.
-
-```powershell
-$env:RB_TEST_DB = "true"
-mvn clean verify
-Remove-Item Env:RB_TEST_DB
-java -jar target/releaseboard-0.1.0-SNAPSHOT.jar
-```
-
+Em `backend/`, execute `mvn clean verify` para testar o núcleo, Spring MVC, autenticação e persistência com H2 em memória. Para usar um PostgreSQL exclusivo de teste, configure `RB_TEST_DB_URL`, `RB_TEST_JSON_TYPE=jsonb`, `DB_USER` e `DB_PASSWORD`. O teste grava dados de exemplo. Para iniciar o pacote, execute `java -jar target/releaseboard-0.1.0-SNAPSHOT.jar`.
 ## Decisões e limites
 
 `Evidence` avalia dados locais em Java puro. Spring Boot Web fornece HTTP, Jackson e Tomcat (NIO2 para evitar erro de loopback do seletor NIO no Windows). Spring Data JPA e Hibernate persistem a lista ordenada de regras em JSONB via driver PostgreSQL. Spring Boot Test fornece JUnit e MockMvc. O plugin Maven do Spring Boot gera o JAR executável.
