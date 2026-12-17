@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: releaseboard
+      POSTGRES_DB: releaseboard
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - releaseboard_pg:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U releaseboard"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  releaseboard_pg:
