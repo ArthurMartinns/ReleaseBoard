@@ -1,0 +1,87 @@
+package dev.releaseboard;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+public final class Evidence {
+    private Evidence() {}
+
+    public enum Source { CI, MANUAL }
+    public enum Outcome { PASSED, FAILED }
+    public enum State { PASSED, FAILED, MISSING, UNAVAILABLE }
+
+    public record Rule(String pattern, Source source, String check) {
+        public Rule {
+            require(source != null && named(check) && named(pattern), "Regra incompleta");
+            String prefix = pattern.endsWith("/**") ? pattern.substring(0, pattern.length() - 3) : pattern;
+            require(validPath(prefix) && !prefix.contains("*") && !prefix.contains("?"),
+                    "Use caminho literal ou diretório seguido de /**");
+        }
+
+        boolean matches(String path) {
+            return pattern.endsWith("/**")
+                    ? path.startsWith(pattern.substring(0, pattern.length() - 2))
+                    : path.equals(pattern);
+        }
+    }
+
+    public record Result(Outcome outcome, String reference) {
+        public Result {
+            require(outcome != null && named(reference), "Informe resultado e referência");
+        }
+    }
+
+    public record PullRequest(int number, List<String> files,
+                              Map<String, Result> ci, Map<String, Result> manual) {
+        public PullRequest {
+            require(number > 0 && files != null && files.stream().allMatch(Evidence::validPath),
+                    "Informe número positivo e caminhos relativos");
+            files = files.stream().distinct().sorted().toList();
+            ci = snapshot(ci);
+            manual = snapshot(manual);
+        }
+
+        private static Map<String, Result> snapshot(Map<String, Result> data) {
+            if (data == null) return null;
+            data.forEach((key, value) -> require(named(key) && value != null, "Resultado inválido"));
+            return Map.copyOf(data);
+        }
+    }
+
+    public record Finding(Rule rule, List<String> matchedFiles, State state,
+                          String reason, Result evidence) {}
+
+    public static List<Finding> evaluate(List<Rule> rules, PullRequest pr) {
+        return rules.stream().map(rule -> {
+            var files = pr.files().stream().filter(rule::matches).toList();
+            if (files.isEmpty()) return null;
+            var data = rule.source() == Source.CI ? pr.ci() : pr.manual();
+            if (data == null) {
+                return new Finding(rule, files, State.UNAVAILABLE, "Fonte indisponível", null);
+            }
+            var result = data.get(rule.check());
+            if (result == null) {
+                return new Finding(rule, files, State.MISSING, "Verificação sem registro", null);
+            }
+            return switch (result.outcome()) {
+                case PASSED -> new Finding(rule, files, State.PASSED, "Verificação passou", result);
+                case FAILED -> new Finding(rule, files, State.FAILED, "Verificação falhou", result);
+            };
+        }).filter(Objects::nonNull).toList();
+    }
+
+    private static boolean named(String value) {
+        return value != null && !value.isBlank() && value.equals(value.strip());
+    }
+
+    private static boolean validPath(String path) {
+        return named(path) && !path.contains("\\") && !path.contains("\0")
+                && java.util.Arrays.stream(path.split("/", -1))
+                    .noneMatch(part -> part.isEmpty() || part.equals(".") || part.equals(".."));
+    }
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new IllegalArgumentException(message);
+    }
+}
