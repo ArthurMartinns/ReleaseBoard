@@ -1,0 +1,31 @@
+package dev.releaseboard;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
+@Entity
+@Table(name = "rb_repository")
+class RepositoryConfig {
+    @Id
+    private String name;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(nullable = false)
+    private List<Evidence.Rule> rules;
+
+    protected RepositoryConfig() {}
+
+    RepositoryConfig(String name, List<Evidence.Rule> rules) {
+        this.name = name;
+        this.rules = List.copyOf(rules);
+    }
+
+    List<Evidence.Rule> rules() {
+        return rules;
+    }
+}
