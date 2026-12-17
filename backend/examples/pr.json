@@ -1,0 +1,6 @@
+{
+  "number":42,
+  "files":["src/auth/permissions.ts"],
+  "ci":{"auth":{"outcome":"PASSED","reference":"local/run/7"}},
+  "manual":{}
+}

@@ -1,0 +1,4 @@
+[
+  {"pattern":"src/auth/**","source":"CI","check":"auth"},
+  {"pattern":"src/auth/**","source":"MANUAL","check":"guest-login"}
+]
