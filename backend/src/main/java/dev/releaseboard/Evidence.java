@@ -32,10 +32,20 @@ public final class Evidence {
         }
     }
 
+    public record GitHub(String repository, String sha, String title, List<String> unresolved) {
+        public GitHub {
+            require(repository != null && repository.matches("[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
+                    && !repository.endsWith("/.") && !repository.endsWith("/..")
+                    && sha != null && sha.matches("[a-f0-9]{40}") && named(title)
+                    && unresolved != null, "Origem GitHub inválida");
+            unresolved = List.copyOf(unresolved);
+        }
+    }
+
     public record PullRequest(int number, List<String> files,
-                              Map<String, Result> ci, Map<String, Result> manual, String note) {
+                              Map<String, Result> ci, Map<String, Result> manual, String note, GitHub github) {
         public PullRequest(int number, List<String> files, Map<String, Result> ci, Map<String, Result> manual) {
-            this(number, files, ci, manual, null);
+            this(number, files, ci, manual, null, null);
         }
 
         public PullRequest {
@@ -65,6 +75,9 @@ public final class Evidence {
             var data = rule.source() == Source.CI ? pr.ci() : pr.manual();
             if (data == null) {
                 return new Finding(rule, files, State.UNAVAILABLE, "Fonte indisponível", null);
+            }
+            if (rule.source() == Source.CI && pr.github() != null && pr.github().unresolved().contains(rule.check())) {
+                return new Finding(rule, files, State.UNAVAILABLE, "Check sem resultado conclusivo", null);
             }
             var result = data.get(rule.check());
             if (result == null) {

@@ -58,12 +58,12 @@ class WorkspaceApi {
         this.evaluations = evaluations;
     }
 
-    record Repo(String name, List<Evidence.Rule> rules) {}
+    record Repo(String name, List<Evidence.Rule> rules, String github) {}
 
     @GetMapping("/api/repositories")
     List<Repo> repositories(Principal owner) {
         return repositories.findByNameStartingWithOrderByName(owner.getName() + ":")
-                .stream().map(r -> new Repo(r.shortName(), r.rules())).toList();
+                .stream().map(r -> new Repo(r.shortName(), r.rules(), r.github())).toList();
     }
 
     @GetMapping("/api/history")

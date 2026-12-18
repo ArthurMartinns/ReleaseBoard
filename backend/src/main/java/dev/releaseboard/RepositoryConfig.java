@@ -14,16 +14,22 @@ class RepositoryConfig {
     @Id
     private String name;
 
+    @Column(length=140)
+    private String github;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false)
     private List<Evidence.Rule> rules;
 
     protected RepositoryConfig() {}
 
-    RepositoryConfig(String name, List<Evidence.Rule> rules) {
+    RepositoryConfig(String name, List<Evidence.Rule> rules, String github) {
         this.name = name;
         this.rules = List.copyOf(rules);
+        this.github = github;
     }
+
+    String github() { return github; }
 
     String shortName() {
         return name.substring(name.indexOf(':') + 1);

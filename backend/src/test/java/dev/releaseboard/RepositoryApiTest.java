@@ -27,8 +27,32 @@ class RepositoryApiTest {
     @Autowired MockMvc http;
 
     @Test void protectsApi() throws Exception {
+        http.perform(post("/api/github/pulls").with(csrf())).andExpect(status().isUnauthorized());
         http.perform(get("/api/repositories/demo")).andExpect(status().isUnauthorized());
         http.perform(post("/api/register")).andExpect(status().isForbidden());
+    }
+
+    @Test @WithMockUser("linked")
+    @org.springframework.transaction.annotation.Transactional
+    void linkedRepository() throws Exception {
+        String repo = "/api/repositories/docs";
+        String rules = Files.readString(Path.of("examples/rules.json"));
+        http.perform(put(repo).param("github","org/..").with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isBadRequest());
+        for(String url : java.util.List.of(repo+"?github=github/docs",repo)) {
+            http.perform(put(url).with(csrf()).contentType("application/json").content(rules))
+                    .andExpect(status().isNoContent());
+        }
+        http.perform(get("/api/repositories")).andExpect(jsonPath("$[0].github").value("github/docs"));
+        String pr = """
+                {"number":1,"files":["README.md"],"github":{"repository":"other/docs","title":"Test",
+                "sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","unresolved":[]}}
+                """;
+        http.perform(post(repo+"/evaluations").with(csrf()).contentType("application/json").content(pr))
+                .andExpect(status().isConflict());
+        http.perform(put(repo).param("github","").with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        http.perform(get("/api/repositories")).andExpect(jsonPath("$[0].github").doesNotExist());
     }
 
     @Test void registersLogsInAndLogsOut() throws Exception {

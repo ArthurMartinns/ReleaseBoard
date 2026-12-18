@@ -21,9 +21,15 @@ class RepositoryApi {
 
     @PutMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void configure(@PathVariable String name, @RequestBody List<Rule> rules, java.security.Principal owner) {
+    @org.springframework.transaction.annotation.Transactional
+    void configure(@PathVariable String name, @RequestBody List<Rule> rules, java.security.Principal owner,
+                   @RequestParam(required=false) String github) {
         validate(rules);
-        repositories.save(new RepositoryConfig(key(owner, name), rules));
+        String id = key(owner, name);
+        if (github == null) github = repositories.findById(id).map(RepositoryConfig::github).orElse(null);
+        else if (github.isBlank()) github = null;
+        else if (!GitHubApi.validRepository(github)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        repositories.save(new RepositoryConfig(id, rules, github));
     }
 
     private String key(java.security.Principal owner, String name) {
@@ -49,9 +55,10 @@ class RepositoryApi {
     }
 
     @PostMapping("/preview")
-    Report preview(@PathVariable String name, @RequestBody Preview draft) {
+    Report preview(@PathVariable String name, @RequestBody Preview draft, java.security.Principal owner) {
         validate(draft.rules());
         if (draft.pr() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        repositories.findById(key(owner,name)).ifPresent(config -> validateOrigin(config,draft.pr()));
         return new Report(name, draft.pr().number(), Evidence.evaluate(draft.rules(), draft.pr()));
     }
 
@@ -59,8 +66,16 @@ class RepositoryApi {
 
     @PostMapping("/evaluations")
     SavedReport evaluate(@PathVariable String name, @RequestBody PullRequest pr, java.security.Principal owner) {
-        var report = new Report(name, pr.number(), Evidence.evaluate(rules(name, owner), pr));
+        var config = repositories.findById(key(owner,name))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        validateOrigin(config,pr);
+        var report = new Report(name, pr.number(), Evidence.evaluate(config.rules(), pr));
         var saved = evaluations.save(new Evaluation(owner.getName(), pr, report));
         return new SavedReport(name, pr.number(), report.findings(), saved.id);
+    }
+
+    private void validateOrigin(RepositoryConfig config, PullRequest pr) {
+        if (config.github()!=null && pr.github()!=null && !config.github().equalsIgnoreCase(pr.github().repository()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
     }
 }
