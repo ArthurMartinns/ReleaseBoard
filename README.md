@@ -55,6 +55,30 @@ Cada conta tem regras próprias. Configurações anteriores à autenticação pe
 4. Use **Reavaliar PR**, adicione o teste manual `guest-login` com uma referência e registre novamente. As duas avaliações ficam no histórico. A visão geral considera a última de cada par de repositório e número de PR. Um PR sem regras aplicáveis não conta como aprovado.
 
 A sessão é obrigatória. O GET em `/api/repositories` lista os repositórios da conta e `/api/repositories/{name}` retorna as regras. O POST em `/api/repositories/{name}/preview` recebe `rules` e `pr` sem salvar. A nota opcional `note` aceita até 2.000 caracteres no PR. Cada revisão guarda o autor, o horário e a nota. A reavaliação inicia com a nota em branco. O GET em `/api/history` lista resumos do mais recente ao mais antigo e `/api/history/{id}` retorna o relatório e a avaliação anterior do mesmo PR, quando houver. A interface destaca mudanças nas exigências, nos resultados e nas referências.
+## GitHub App e OAuth local
+
+1. Uma vez por servidor, na raiz do projeto, execute `node backend/github-setup.mjs`. Abra o link privado exibido no terminal em até 30 minutos. Confirme a criação de uma GitHub App privada na sua conta pessoal. Não compartilhe o link.
+2. Instale a aplicação nos repositórios desejados. Ela solicita leitura de metadados, pull requests e checks. A aplicação privada destina-se aos repositórios do proprietário. Para uma organização use uma App registrada pelo administrador dessa organização.
+3. Entre no ReleaseBoard e abra **GitHub → Autorizar no GitHub**. Volte pelo mesmo navegador e mantenha o host da sessão local. Use localhost ou 127.0.0.1 nas portas 5173 ou 8080. O login do ReleaseBoard continua separado.
+4. A conexão fica vinculada ao usuário local. O backend usa a autorização nas listagens e importações e renova credenciais próximas do vencimento sob demanda. Caso o acesso seja revogado ou a renovação expire, use **Reconectar**. Sem conexão, a consulta pública continua disponível.
+5. **Desconectar** apaga as credenciais locais. Para remover a autorização também no GitHub, use o link de gerenciamento na mesma tela. A instalação e o histórico de avaliações são independentes.
+
+O assistente salva apenas client ID, segredo OAuth, slug e uma chave aleatória de 32 bytes em `backend/data/github.properties`. Proteja esse arquivo e guarde uma cópia segura separada dos backups PostgreSQL. A perda da chave exige reconectar as contas. Os tokens estão cifrados por AES-GCM na tabela `rb_github_connection`. A chave privada PEM do manifesto não é usada pelo fluxo de usuário.
+
+Para uma GitHub App existente, defina `RB_GITHUB_CLIENT` (client ID), `RB_GITHUB_SECRET`, `RB_GITHUB_SLUG` e `RB_GITHUB_KEY` (32 bytes em Base64). Cadastre os retornos `http://127.0.0.1:8080/api/github/oauth/callback` e `http://localhost:8080/api/github/oauth/callback`. Habilite a expiração dos tokens de usuário. Essas opções de retorno atendem apenas ao desenvolvimento local.
+
+## Importar um PR do GitHub
+
+Em **Repositórios → Editar regras**, preencha **Projeto no GitHub** com `github/docs` ou a URL do projeto e salve. Em **Avaliar PR → Listar PRs abertos**, selecione uma linha para importar a revisão atual. A lista mostra dez PRs por página, ordenados pela última atualização. O filtro procura título, número, autor e branch apenas na página atual. Para projetos privados, conecte sua conta em **GitHub**.
+
+O vínculo é opcional. No PUT de regras, `?github=org/repo` define a origem, `?github=` remove e omitir o parâmetro mantém o valor anterior. O POST autenticado `/api/github/pulls` recebe `repository` e `page` (a partir de 1). O vínculo bloqueia a prévia e o registro de PRs com outra origem GitHub. Avaliações manuais continuam disponíveis.
+
+1. Em **Avaliar PR**, escolha o repositório local com as regras desejadas. Mantenha um repositório local por projeto GitHub, pois o histórico agrupa avaliações pelo nome local e número do PR.
+2. Cole uma URL como `https://github.com/github/docs/pull/47393` e clique em **Importar PR**. A importação substitui o rascunho após confirmação. O servidor usa a conexão GitHub do usuário autenticado.
+3. Confira a revisão e os arquivos. O nome de cada regra CI deve corresponder exatamente ao nome de um check run. Adicione as evidências manuais e escolha **Prévia** ou **Registrar avaliação**. O histórico guarda título, origem e SHA. Uma nova consulta é necessária após novos commits. **Desvincular e editar** converte o rascunho em uma avaliação manual.
+
+O POST autenticado `/api/github/import` recebe `url`. A leitura inclui caminhos antigos de arquivos renomeados e rejeita listas incompletas, mais de 3.000 arquivos e mudanças de SHA da base ou do PR durante a consulta. Checks indisponíveis, inconclusivos ou com nome duplicado não aprovam regras. A coleta considera até 1.000 check runs com filtro `latest`, sem consultar commit statuses legados. Apenas GitHub.com é aceito.
+
 ## Reproduzir o exemplo
 
 Use uma conta já criada. A partir da raiz, no PowerShell, execute
@@ -135,4 +159,4 @@ Em `backend/`, execute `mvn clean verify` para testar o núcleo, Spring MVC, aut
 
 `Evidence` avalia dados locais em Java puro. Spring Boot Web fornece HTTP, Jackson e Tomcat (NIO2 para evitar erro de loopback do seletor NIO no Windows). Spring Data JPA e Hibernate persistem a lista ordenada de regras em JSONB via driver PostgreSQL. Spring Boot Test fornece JUnit e MockMvc. O plugin Maven do Spring Boot gera o JAR executável.
 
-Os resultados recebidos são considerados da mesma revisão do PR. Para integrar GitHub, será preciso autorizar leitura, fixar o SHA, paginar arquivos e execuções, mapear verificações e novas tentativas e tratar resultados em andamento, antigos e coletas incompletas. Uma lista parcial de arquivos não permite determinar todas as regras acionadas. Verificações manuais ainda precisam de uma fonte própria com autor e histórico.
+O GitHub é consultado sob demanda. A avaliação registra o rascunho fornecido pelo cliente e não revalida o SHA ao salvar. A origem é informativa e não constitui uma assinatura de autenticidade. Não há sincronização por webhook nem bloqueio de merge.

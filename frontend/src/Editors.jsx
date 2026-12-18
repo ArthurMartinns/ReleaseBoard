@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FolderGit2, Plus, Trash2 } from "lucide-react";
 import { Report } from "./History";
+import GitHubImport from "./GitHubImport";
 
 const blankRule = { pattern: "", source: "CI", check: "" };
 const blankResult = { check: "", outcome: "PASSED", reference: "" };
@@ -36,6 +37,16 @@ export function Repositories({ repos, go, history }) {
                 <FolderGit2 size={18} className="text-teal-300 shrink-0" />
                 {repo.name}
               </h2>
+              {repo.github && (
+                <a
+                  className="block mt-2 text-teal-300 hover:underline wrap-anywhere"
+                  href={"https://github.com/" + repo.github}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {repo.github}
+                </a>
+              )}
               <p className="muted mt-2">
                 {repo.rules.length}{" "}
                 {repo.rules.length === 1 ? "regra" : "regras"} · {count}{" "}
@@ -167,15 +178,35 @@ function Fields({ items, update, rules = false, checks = [], listId }) {
 export function RuleEditor({ repo, repos, save, execute, changed, go }) {
   const [name, setName] = useState(repo?.name ?? "");
   const [rules, setRules] = useState(repo?.rules ?? [blankRule]);
+  const [github, setGithub] = useState(repo?.github ?? "");
   function submit(e) {
     e.preventDefault();
     execute(async () => {
       if (!repo && repos.some((r) => r.name === name))
         throw Error("Repositório existente. Use Editar regras.");
       if (!rules.length) throw Error("Adicione pelo menos uma regra.");
+      const project = github
+        .trim()
+        .replace(/^https:\/\/github\.com\//i, "")
+        .replace(/\/$/, "");
+      if (
+        github.trim() &&
+        (!/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}$/.test(project) ||
+          /\/\.{1,2}$/.test(project))
+      )
+        throw Error("Informe o projeto no formato organização/repositório.");
+      if (
+        repo?.github &&
+        project.toLowerCase() !== repo.github.toLowerCase() &&
+        !confirm(
+          "Alterar o vínculo? O histórico antigo continuará agrupado pelo número do PR.",
+        )
+      )
+        return;
       if (repo && !confirm("Substituir as regras de " + name + "?")) return;
       await save({
         name,
+        github: project,
         rules: rules.map((r) => ({
           ...r,
           pattern: r.pattern.trim(),
@@ -200,6 +231,21 @@ export function RuleEditor({ repo, repos, save, execute, changed, go }) {
             setName(e.target.value);
           }}
         />
+      </label>
+      <label>
+        Projeto no GitHub (opcional)
+        <input
+          placeholder="github/docs"
+          value={github}
+          onChange={(e) => {
+            changed();
+            setGithub(e.target.value);
+          }}
+        />
+        <span className="muted">
+          Cole a URL do repositório ou use organização/repositório. Deixe em
+          branco para remover o vínculo.
+        </span>
       </label>
       <div>
         <h2>Regras de verificação</h2>
@@ -246,6 +292,7 @@ export function RuleEditor({ repo, repos, save, execute, changed, go }) {
 
 function draftFrom(pr) {
   const d = { number: pr?.number ?? "", files: pr?.files.join("\n") ?? "" };
+  d.github = pr?.github;
   for (const key in sources) {
     d[key + "Enabled"] = !pr || pr[key] != null;
     d[key] = Object.entries(pr?.[key] ?? {}).map(([check, result]) => ({
@@ -267,7 +314,15 @@ function results(d, key) {
   return Object.fromEntries(entries);
 }
 
-export function Review({ initial, repos, evaluate, execute, changed, go }) {
+export function Review({
+  initial,
+  repos,
+  evaluate,
+  execute,
+  changed,
+  go,
+  csrf,
+}) {
   const [name, setName] = useState(initial.name ?? repos[0]?.name);
   const [draft, setDraft] = useState(() => draftFrom(initial.pr));
   const [report, setReport] = useState();
@@ -303,6 +358,7 @@ export function Review({ initial, repos, evaluate, execute, changed, go }) {
         ci: results(draft, "ci"),
         manual: results(draft, "manual"),
         note: draft.note?.trim() || null,
+        github: draft.github,
       };
       const data = await evaluate(name, pr, preview);
       if (preview) setReport(data);
@@ -342,6 +398,7 @@ export function Review({ initial, repos, evaluate, execute, changed, go }) {
             <input
               required
               type="number"
+              readOnly={!!draft.github}
               min="1"
               max="2147483647"
               value={draft.number}
@@ -349,9 +406,20 @@ export function Review({ initial, repos, evaluate, execute, changed, go }) {
             />
           </label>
         </div>
+        <GitHubImport
+          key={name}
+          project={repo.github}
+          {...{ name, csrf, draft, execute }}
+          replace={(pr) => {
+            changed();
+            setReport(null);
+            setDraft(pr ? draftFrom(pr) : { ...draft, github: undefined });
+          }}
+        />
         <label>
           Arquivos alterados, um por linha
           <textarea
+            readOnly={!!draft.github}
             required
             rows={4}
             placeholder="src/auth/permissions.ts"
@@ -359,35 +427,56 @@ export function Review({ initial, repos, evaluate, execute, changed, go }) {
             onChange={(e) => change("files", e.target.value)}
           />
         </label>
-        {Object.entries(sources).map(([key, title]) => (
-          <div className="grid gap-3 min-w-0" key={key}>
-            <div className="flex flex-wrap justify-between gap-2 items-center">
-              <h2>{title}</h2>
-              <label className="flex gap-2">
-                <input
-                  type="checkbox"
-                  checked={draft[key + "Enabled"]}
-                  onChange={(e) => change(key + "Enabled", e.target.checked)}
-                />
-                Disponível
-              </label>
+        {Object.entries(sources).map(([key, title]) =>
+          key === "ci" && draft.github ? (
+            <div key={key} className="grid gap-2 wrap-anywhere">
+              <h2>Checks do GitHub</h2>
+              {!draft.ciEnabled ? (
+                <p className="text-amber-300">
+                  Fonte indisponível. Verifique o acesso a Checks e tente
+                  novamente.
+                </p>
+              ) : draft.ci.length === 0 ? (
+                <p className="muted">Nenhum resultado conclusivo.</p>
+              ) : (
+                draft.ci.map((r) => (
+                  <div key={r.check} className="flex justify-between gap-3">
+                    <span>{r.check}</span>
+                    <span>{r.outcome === "PASSED" ? "Passou" : "Falhou"}</span>
+                  </div>
+                ))
+              )}
             </div>
-            {draft[key + "Enabled"] && (
-              <Fields
-                items={draft[key]}
-                update={(v) => change(key, v)}
-                listId={key}
-                checks={[
-                  ...new Set(
-                    repo.rules
-                      .filter((r) => r.source.toLowerCase() === key)
-                      .map((r) => r.check),
-                  ),
-                ]}
-              />
-            )}
-          </div>
-        ))}
+          ) : (
+            <div className="grid gap-3 min-w-0" key={key}>
+              <div className="flex flex-wrap justify-between gap-2 items-center">
+                <h2>{title}</h2>
+                <label className="flex gap-2">
+                  <input
+                    type="checkbox"
+                    checked={draft[key + "Enabled"]}
+                    onChange={(e) => change(key + "Enabled", e.target.checked)}
+                  />
+                  Disponível
+                </label>
+              </div>
+              {draft[key + "Enabled"] && (
+                <Fields
+                  items={draft[key]}
+                  update={(v) => change(key, v)}
+                  listId={key}
+                  checks={[
+                    ...new Set(
+                      repo.rules
+                        .filter((r) => r.source.toLowerCase() === key)
+                        .map((r) => r.check),
+                    ),
+                  ]}
+                />
+              )}
+            </div>
+          ),
+        )}
         <label>
           Nota da revisão (opcional)
           <textarea

@@ -16,6 +16,10 @@ export async function api(path, csrf, data, method = "POST") {
       : {},
   );
   if (!res.ok) {
+    if (path.startsWith("github/")) {
+      const error = await res.json().catch(() => null);
+      if (error?.message) throw Error(error.message);
+    }
     const reason = {
       400:
         path === "register"
@@ -27,7 +31,10 @@ export async function api(path, csrf, data, method = "POST") {
           : "Sessão encerrada. Recarregue a página.",
       403: "Sessão expirada. Recarregue a página para entrar novamente.",
       404: "Nenhuma regra salva para esse repositório.",
-      409: "Esse nome de usuário já está em uso.",
+      409:
+        path === "register"
+          ? "Esse nome de usuário já está em uso."
+          : "O PR pertence a outro projeto do GitHub. Confira o vínculo em Editar regras.",
     };
     throw Error(reason[res.status] || "Erro ao processar a solicitação.");
   }

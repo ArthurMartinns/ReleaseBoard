@@ -5,9 +5,11 @@ import {
   History,
   GitPullRequest,
   LogOut,
+  Link2,
   Plus,
 } from "lucide-react";
 import Brand from "./Brand";
+import GitHubConnection from "./GitHubConnection";
 import { api } from "./api";
 import { Dashboard, HistoryList, Report } from "./History";
 import { Repositories, RuleEditor, Review } from "./Editors";
@@ -20,7 +22,9 @@ const pages = [
 ];
 
 export default function Workspace({ session, logout }) {
-  const [screen, setScreen] = useState({ id: 0 });
+  const [screen, setScreen] = useState({
+    id: new URLSearchParams(location.search).has("github") ? 6 : 0,
+  });
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,7 +81,15 @@ export default function Workspace({ session, logout }) {
     );
   }
   async function save(repo) {
-    await api("repositories/" + repo.name, session.csrf, repo.rules, "PUT");
+    await api(
+      "repositories/" +
+        repo.name +
+        "?github=" +
+        encodeURIComponent(repo.github),
+      session.csrf,
+      repo.rules,
+      "PUT",
+    );
     go(1, {}, true);
     setNotice("Regras salvas em " + repo.name + ".");
     await refresh();
@@ -133,6 +145,13 @@ export default function Workspace({ session, logout }) {
               {name}
             </button>
           ))}
+          <button
+            onClick={() => go(6)}
+            aria-current={active === 6 ? "page" : undefined}
+            className="flex gap-2.5 items-center px-2.5 py-3 rounded-lg text-zinc-400 hover:bg-zinc-800 aria-[current=page]:bg-zinc-800 aria-[current=page]:text-teal-200"
+          >
+            <Link2 size={17} /> GitHub
+          </button>
         </nav>
         <div className="hidden lg:flex mt-auto pt-5 border-t border-zinc-800 items-center gap-2 justify-between">
           <span className="truncate">{session.username}</span>
@@ -145,12 +164,14 @@ export default function Workspace({ session, logout }) {
       <main className="w-full max-w-7xl mx-auto min-w-0 p-4 sm:p-8 xl:p-12">
         <div className="flex flex-wrap items-center justify-between mb-7 gap-4">
           <h1>
-            {pages[screen.id]?.[0] ||
-              (screen.id === 4
-                ? screen.repo
-                  ? "Editar regras"
-                  : "Novo repositório"
-                : "Detalhes da avaliação")}
+            {screen.id === 6
+              ? "GitHub"
+              : pages[screen.id]?.[0] ||
+                (screen.id === 4
+                  ? screen.repo
+                    ? "Editar regras"
+                    : "Novo repositório"
+                  : "Detalhes da avaliação")}
           </h1>
           {(screen.id === 0 || screen.id === 1) && data && (
             <button
@@ -185,10 +206,18 @@ export default function Workspace({ session, logout }) {
         {!data && !error && <p>Carregando…</p>}
         {data && (
           <fieldset disabled={busy} className="min-w-0">
+            {screen.id === 6 && (
+              <GitHubConnection csrf={session.csrf} execute={execute} go={go} />
+            )}
             {screen.id === 0 && <Dashboard {...props} />}
             {screen.id === 1 && <Repositories {...props} />}
             {screen.id === 2 && (
-              <Review {...props} initial={screen} evaluate={evaluate} />
+              <Review
+                {...props}
+                initial={screen}
+                evaluate={evaluate}
+                csrf={session.csrf}
+              />
             )}
             {screen.id === 3 && <HistoryList {...props} />}
             {screen.id === 4 && (

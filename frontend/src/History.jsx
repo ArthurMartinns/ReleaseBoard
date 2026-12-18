@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Origin } from "./GitHubImport";
 import { ArrowUpRight, ChevronRight, GitPullRequest } from "lucide-react";
 
 const date = (value) =>
@@ -228,6 +229,7 @@ export function Report({ report, pr, go, author, recordedAt, previous, open }) {
           {author} · {date(recordedAt)}
         </p>
       )}
+      {pr?.github && <Origin pr={pr} />}
       {pr?.note && (
         <p className="mt-4 whitespace-pre-wrap border-l-2 border-teal-300 pl-3">
           {pr.note}
