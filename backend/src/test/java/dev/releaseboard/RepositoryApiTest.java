@@ -11,6 +11,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import static org.mockito.Mockito.*;
 
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -25,6 +27,113 @@ import static org.springframework.test.web.servlet.result.MockMvcResultHandlers.
 })
 class RepositoryApiTest {
     @Autowired MockMvc http;
+    @MockitoBean GitHubApi github;
+    @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
+
+    private final String imported = """
+            {"number":42,"files":["src/auth/a"],
+             "ci":{"auth":{"outcome":"PASSED","reference":"https://github.com/org/project/runs/35"}},
+             "manual":{"guest-login":{"outcome":"NOT_APPLICABLE","reference":"Documentação interna"}},
+             "note":"Revisado","github":{"repository":"org/project","title":"Título antigo","unresolved":[],
+             "sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseSha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+            """;
+
+    @Test @WithMockUser("auditor")
+    @org.springframework.transaction.annotation.Transactional
+    void verifiesGitHubBeforeSavingAndRetainsOnlyLocalManualData() throws Exception {
+        String repo = "/api/repositories/audit";
+        String rules = Files.readString(Path.of("examples/rules.json"));
+        http.perform(put(repo).with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        http.perform(post(repo + "/preview").with(csrf()).contentType("application/json")
+                .content("{\"rules\":" + rules + ",\"pr\":" + imported + "}"))
+                .andExpect(jsonPath("$.findings[1].state").value("NOT_APPLICABLE"));
+        verifyNoInteractions(github);
+        var remote = mapper.readValue(imported.replace("Título antigo","Atualizado")
+                .replace("Revisado","Ignorar").replace("Documentação interna","Ignorar"), Evidence.PullRequest.class);
+        when(github.read("https://github.com/org/project/pull/42", "auditor")).thenReturn(remote);
+        var response = http.perform(post(repo + "/evaluations").with(csrf()).contentType("application/json")
+                .content(imported)).andExpect(status().isOk()).andReturn();
+        long id = mapper.readTree(response.getResponse().getContentAsByteArray()).get("id").asLong();
+        http.perform(get("/api/history/" + id))
+                .andExpect(jsonPath("$.githubVerified").value(true))
+                .andExpect(jsonPath("$.pr.github.title").value("Atualizado"))
+                .andExpect(jsonPath("$.pr.note").value("Revisado"))
+                .andExpect(jsonPath("$.report.findings[1].evidence.reference").value("Documentação interna"));
+        http.perform(get("/api/history"))
+                .andExpect(jsonPath("$[0].checks").value(2))
+                .andExpect(jsonPath("$[0].pending").value(0))
+                .andExpect(jsonPath("$[0].exempted").value(1));
+        http.perform(get("/api/history/" + id).with(user("other"))).andExpect(status().isNotFound());
+    }
+
+    @Test @WithMockUser("reviewer")
+    @org.springframework.transaction.annotation.Transactional
+    void rejectsStaleOrAlteredImportsWithoutWritingHistory() throws Exception {
+        String repo = "/api/repositories/changes";
+        http.perform(put(repo).with(csrf()).contentType("application/json")
+                .content(Files.readString(Path.of("examples/rules.json")))).andExpect(status().isNoContent());
+        String url = repo + "/evaluations";
+        String link = "https://github.com/org/project/pull/42";
+        when(github.read(link,"reviewer")).thenReturn(mapper.readValue(imported, Evidence.PullRequest.class));
+        for (String changed : java.util.List.of(
+                imported.replace("a".repeat(40),"c".repeat(40)),
+                imported.replace("b".repeat(40),"d".repeat(40)),
+                imported.replace("\"" + "b".repeat(40) + "\"", "null"),
+                imported.replace("src/auth/a","README.md"),
+                imported.replace("PASSED","FAILED"),
+                imported.replace("/runs/35","/runs/90"),
+                imported.replace("[]","[\"auth\"]"))) {
+            http.perform(post(url).with(csrf()).contentType("application/json").content(changed))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.message").exists());
+        }
+        http.perform(post(url).with(csrf()).contentType("application/json")
+                .content(imported.replace("PASSED","NOT_APPLICABLE"))).andExpect(status().isBadRequest());
+        when(github.read(link,"reviewer")).thenThrow(new GitHubApi.Failure(502,"GitHub indisponível"));
+        http.perform(post(url).with(csrf()).contentType("application/json").content(imported))
+                .andExpect(status().isBadGateway()).andExpect(jsonPath("$.message").value("GitHub indisponível"));
+        http.perform(get("/api/history")).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test void readsSnapshotsCreatedBeforeVerification() throws Exception {
+        var snapshot = mapper.readValue("""
+                {"pr":{"number":7,"files":["README.md"],"github":{"repository":"org/project","title":"Docs",
+                "sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","unresolved":[]}},
+                "report":{"repository":"docs","number":7,"findings":[]}}
+                """, Evaluation.Snapshot.class);
+        org.junit.jupiter.api.Assertions.assertFalse(snapshot.githubVerified());
+        org.junit.jupiter.api.Assertions.assertNull(snapshot.pr().github().baseSha());
+    }
+
+    @Test @WithMockUser("updated")
+    @org.springframework.transaction.annotation.Transactional
+    void recordsNewReviewWithoutRewritingExemptions() throws Exception {
+        String repo = "/api/repositories/renew";
+        String rules = Files.readString(Path.of("examples/rules.json"));
+        http.perform(put(repo).with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        String manual = """
+                {"number":42,"files":["src/auth/a"],"ci":{},
+                 "manual":{"guest-login":{"outcome":"NOT_APPLICABLE","reference":"Somente documentação"}}}
+                """;
+        for (String pr : java.util.List.of(manual, manual.replace("NOT_APPLICABLE", "PASSED")
+                .replace("Somente documentação", "Teste executado"))) {
+            http.perform(post(repo + "/evaluations").with(csrf()).contentType("application/json").content(pr))
+                    .andExpect(status().isOk());
+        }
+        var response = http.perform(get("/api/history"))
+                .andExpect(jsonPath("$[0].exempted").value(0))
+                .andExpect(jsonPath("$[0].pending").value(1))
+                .andExpect(jsonPath("$[1].exempted").value(1))
+                .andExpect(jsonPath("$[1].pending").value(1)).andReturn();
+        var latest = mapper.readTree(response.getResponse().getContentAsByteArray()).get(0).get("id");
+        http.perform(get("/api/history/" + latest))
+                .andExpect(jsonPath("$.githubVerified").value(false))
+                .andExpect(jsonPath("$.report.findings[1].state").value("PASSED"))
+                .andExpect(jsonPath("$.previous.findings[1].state").value("NOT_APPLICABLE"))
+                .andExpect(jsonPath("$.previous.findings[1].evidence.reference").value("Somente documentação"));
+        verifyNoInteractions(github);
+    }
 
     @Test void protectsApi() throws Exception {
         http.perform(post("/api/github/pulls").with(csrf())).andExpect(status().isUnauthorized());

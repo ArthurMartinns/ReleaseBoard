@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import { Download, ExternalLink } from "lucide-react";
+import { Download, ExternalLink, RefreshCw } from "lucide-react";
 import { api } from "./api";
+import { sameRevision } from "./review.mjs";
 
 export function Origin({ pr }) {
-  const { repository, sha, title, unresolved } = pr.github;
+  const { repository, sha, title, unresolved, baseSha } = pr.github;
   return (
     <div className="grid gap-2 rounded-lg bg-zinc-950 p-4 wrap-anywhere">
       <a
@@ -23,6 +24,11 @@ export function Origin({ pr }) {
       >
         Commit <code>{sha.slice(0, 12)}</code>
       </a>
+      {baseSha && (
+        <span className="muted">
+          Base <code>{baseSha.slice(0, 12)}</code>
+        </span>
+      )}
       {unresolved.length > 0 && (
         <p className="text-amber-300">
           Sem resultado conclusivo · {unresolved.join(", ")}
@@ -43,6 +49,7 @@ export default function GitHubImport({
   const url = useRef(null);
   const [list, setList] = useState(null);
   const [filter, setFilter] = useState("");
+  const [notice, setNotice] = useState("");
   function browse(page) {
     execute(async () => {
       const rows = await api("github/pulls", csrf, {
@@ -53,23 +60,12 @@ export default function GitHubImport({
       setList({ page, rows });
     });
   }
-  function load(link = url.current.value.trim()) {
+  function load(link = url.current.value.trim(), refresh = false) {
     if (!link) {
       url.current.focus();
       return;
     }
-    if (
-      (draft.number ||
-        draft.files ||
-        draft.note ||
-        draft.ci.length ||
-        draft.manual.length) &&
-      !confirm("Substituir os arquivos e todas as evidências do rascunho?")
-    )
-      return;
-    const input = {
-      url: link,
-    };
+    setNotice("");
     execute(async () => {
       if (
         project &&
@@ -78,10 +74,33 @@ export default function GitHubImport({
           .startsWith("https://github.com/" + project.toLowerCase() + "/pull/")
       )
         throw Error("Escolha um PR de " + project + ".");
-      const pr = await api("github/import", csrf, input);
+      const pr = await api("github/import", csrf, { url: link });
+      const preserve = sameRevision(draft, pr);
+      const hasDraft =
+        draft.number ||
+        draft.files ||
+        draft.note ||
+        draft.ci.length ||
+        draft.manual.length;
+      if (
+        !preserve &&
+        hasDraft &&
+        !confirm(
+          refresh
+            ? "A revisão mudou ou a base anterior é desconhecida. Carregar a nova revisão e limpar os testes manuais e a nota?"
+            : "Substituir os arquivos, as evidências e a nota do rascunho?",
+        )
+      )
+        return;
       setList(null);
       url.current.value = link;
-      replace(pr);
+      replace(pr, preserve);
+      if (preserve)
+        setNotice("Checks atualizados. Testes manuais e nota preservados.");
+      else if (refresh)
+        setNotice(
+          "Nova revisão carregada. Confira os arquivos e refaça os testes manuais.",
+        );
     });
   }
   return (
@@ -195,24 +214,47 @@ export default function GitHubImport({
       {draft.github && (
         <>
           <Origin pr={draft} />
+          {notice && (
+            <p role="status" className="text-teal-200">
+              {notice}
+            </p>
+          )}
           <p className="muted">
-            Os arquivos incluem os caminhos anteriores de arquivos renomeados.
-            Importe novamente para atualizar a revisão e os checks.
+            Ao registrar, o servidor confere a revisão, os arquivos e os checks
+            no GitHub. Renomeações incluem o caminho anterior.
           </p>
-          <button
-            className="btn justify-self-start"
-            type="button"
-            onClick={() => {
-              if (
-                confirm(
-                  "Remover a origem e editar os dados como uma avaliação manual?",
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="btn"
+              type="button"
+              onClick={() =>
+                load(
+                  "https://github.com/" +
+                    draft.github.repository +
+                    "/pull/" +
+                    draft.number,
+                  true,
                 )
-              )
-                replace(null);
-            }}
-          >
-            Desvincular e editar
-          </button>
+              }
+            >
+              <RefreshCw size={16} />
+              Atualizar PR
+            </button>
+            <button
+              className="btn justify-self-start"
+              type="button"
+              onClick={() => {
+                if (
+                  confirm(
+                    "Remover a origem e editar os dados como uma avaliação manual?",
+                  )
+                )
+                  replace(null);
+              }}
+            >
+              Desvincular e editar
+            </button>
+          </div>
         </>
       )}
     </div>

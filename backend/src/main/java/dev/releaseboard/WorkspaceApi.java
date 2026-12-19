@@ -22,10 +22,11 @@ class Evaluation {
     int prNumber;
     int checks;
     int pending;
+    int exempted;
     @JdbcTypeCode(SqlTypes.JSON)
     Snapshot snapshot;
 
-    record Snapshot(Evidence.PullRequest pr, RepositoryApi.Report report) {}
+    record Snapshot(Evidence.PullRequest pr, RepositoryApi.Report report, boolean githubVerified) {}
 
     protected Evaluation() {}
 
@@ -35,13 +36,19 @@ class Evaluation {
         repository = report.repository();
         prNumber = pr.number();
         checks = report.findings().size();
-        pending = (int) report.findings().stream().filter(f -> f.state() != Evidence.State.PASSED).count();
-        snapshot = new Snapshot(pr, report);
+        for (var finding : report.findings()) {
+            switch (finding.state()) {
+                case NOT_APPLICABLE -> exempted++;
+                case FAILED, MISSING, UNAVAILABLE -> pending++;
+                case PASSED -> {}
+            }
+        }
+        snapshot = new Snapshot(pr, report, pr.github() != null);
     }
 }
 
 interface Evaluations extends CrudRepository<Evaluation, Long> {
-    record Summary(Long id, String repository, int prNumber, Instant recordedAt, int checks, int pending) {}
+    record Summary(Long id, String repository, int prNumber, Instant recordedAt, int checks, int pending, int exempted) {}
     List<Summary> findByUsernameOrderByIdDesc(String username);
     Optional<Evaluation> findByIdAndUsername(Long id, String username);
     Optional<Evaluation> findFirstByUsernameAndRepositoryAndPrNumberAndIdLessThanOrderByIdDesc(
@@ -71,9 +78,9 @@ class WorkspaceApi {
         return evaluations.findByUsernameOrderByIdDesc(owner.getName());
     }
 
-    record Previous(Long id, Instant recordedAt, List<Evidence.Finding> findings) {}
+    record Previous(Long id, Instant recordedAt, List<Evidence.Finding> findings, Evidence.GitHub github) {}
     record Detail(Evidence.PullRequest pr, RepositoryApi.Report report, String author,
-                  Instant recordedAt, Previous previous) {}
+                  Instant recordedAt, Previous previous, boolean githubVerified) {}
 
     @GetMapping("/api/history/{id}")
     Detail detail(@PathVariable Long id, Principal owner) {
@@ -81,9 +88,9 @@ class WorkspaceApi {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         var previous = evaluations.findFirstByUsernameAndRepositoryAndPrNumberAndIdLessThanOrderByIdDesc(
                         owner.getName(), current.repository, current.prNumber, id)
-                .map(e -> new Previous(e.id, e.recordedAt, e.snapshot.report().findings()))
+                .map(e -> new Previous(e.id, e.recordedAt, e.snapshot.report().findings(), e.snapshot.pr().github()))
                 .orElse(null);
         return new Detail(current.snapshot.pr(), current.snapshot.report(), current.username,
-                current.recordedAt, previous);
+                current.recordedAt, previous, current.snapshot.githubVerified());
     }
 }

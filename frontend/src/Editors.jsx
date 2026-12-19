@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FolderGit2, Plus, Trash2 } from "lucide-react";
 import { Report } from "./History";
 import GitHubImport from "./GitHubImport";
+import { changeResult } from "./review.mjs";
 
 const blankRule = { pattern: "", source: "CI", check: "" };
 const blankResult = { check: "", outcome: "PASSED", reference: "" };
@@ -74,7 +75,13 @@ export function Repositories({ repos, go, history }) {
 function Fields({ items, update, rules = false, checks = [], listId }) {
   const blank = rules ? blankRule : blankResult;
   function change(i, key, value) {
-    update(items.map((row, j) => (i === j ? { ...row, [key]: value } : row)));
+    update(
+      items.map((row, j) => {
+        if (i !== j) return row;
+        if (key === "outcome") return changeResult(row, value);
+        return { ...row, [key]: value };
+      }),
+    );
   }
   return (
     <div className="grid gap-3 min-w-0">
@@ -88,7 +95,7 @@ function Fields({ items, update, rules = false, checks = [], listId }) {
       {items.map((item, i) => (
         <div
           key={i}
-          className="grid gap-2 items-end border-b border-zinc-800 pb-4 xl:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)_auto]"
+          className="grid gap-2 items-end border-b border-zinc-800 pb-4 sm:grid-cols-[minmax(0,1fr)_9rem_minmax(0,1fr)_auto]"
         >
           {rules ? (
             <>
@@ -123,7 +130,11 @@ function Fields({ items, update, rules = false, checks = [], listId }) {
             </>
           ) : (
             <>
-              <label>
+              <label
+                className={
+                  item.outcome === "NOT_APPLICABLE" ? "sm:col-span-2" : ""
+                }
+              >
                 Verificação
                 <input
                   required
@@ -135,22 +146,43 @@ function Fields({ items, update, rules = false, checks = [], listId }) {
               <label>
                 Resultado
                 <select
+                  required
+                  autoFocus={item.outcome === ""}
                   value={item.outcome}
                   onChange={(e) => change(i, "outcome", e.target.value)}
                 >
+                  {!item.outcome && <option value="">Escolha</option>}
                   <option value="PASSED">Passou</option>
                   <option value="FAILED">Falhou</option>
+                  {listId === "manual" && (
+                    <option value="NOT_APPLICABLE">Não se aplica</option>
+                  )}
                 </select>
               </label>
-              <label>
-                Referência
-                <input
-                  required
-                  placeholder="Link ou registro"
-                  value={item.reference}
-                  onChange={(e) => change(i, "reference", e.target.value)}
-                />
-              </label>
+              {item.outcome === "NOT_APPLICABLE" ? (
+                <label className="sm:row-start-2 sm:col-span-full">
+                  Justificativa
+                  <textarea
+                    required
+                    rows={2}
+                    maxLength={2000}
+                    placeholder="Por que este teste não se aplica à mudança?"
+                    value={item.reference}
+                    onChange={(e) => change(i, "reference", e.target.value)}
+                  />
+                </label>
+              ) : (
+                <label>
+                  Referência
+                  <input
+                    required
+                    pattern=".*\S.*"
+                    placeholder="Link ou registro"
+                    value={item.reference}
+                    onChange={(e) => change(i, "reference", e.target.value)}
+                  />
+                </label>
+              )}
             </>
           )}
           <button
@@ -305,6 +337,8 @@ function draftFrom(pr) {
 
 function results(d, key) {
   if (!d[key + "Enabled"]) return null;
+  if (d[key].some((r) => r.outcome === "NOT_APPLICABLE" && !r.reference.trim()))
+    throw Error("Justifique por que o teste manual não se aplica.");
   const entries = d[key].map((r) => [
     r.check.trim(),
     { outcome: r.outcome, reference: r.reference.trim() },
@@ -326,6 +360,10 @@ export function Review({
   const [name, setName] = useState(initial.name ?? repos[0]?.name);
   const [draft, setDraft] = useState(() => draftFrom(initial.pr));
   const [report, setReport] = useState();
+  const previewRef = useRef(null);
+  useEffect(() => {
+    if (report) previewRef.current?.scrollIntoView({ block: "nearest" });
+  }, [report]);
   const repo = repos.find((r) => r.name === name);
   if (!repo)
     return (
@@ -410,10 +448,20 @@ export function Review({
           key={name}
           project={repo.github}
           {...{ name, csrf, draft, execute }}
-          replace={(pr) => {
+          replace={(pr, preserveManual = false) => {
             changed();
             setReport(null);
-            setDraft(pr ? draftFrom(pr) : { ...draft, github: undefined });
+            if (!pr) {
+              setDraft({ ...draft, github: undefined });
+              return;
+            }
+            const next = draftFrom(pr);
+            if (preserveManual) {
+              next.manual = draft.manual;
+              next.manualEnabled = draft.manualEnabled;
+              next.note = draft.note;
+            }
+            setDraft(next);
           }}
         />
         <label>
@@ -460,6 +508,12 @@ export function Review({
                   Disponível
                 </label>
               </div>
+              {key === "manual" && draft.manualEnabled && (
+                <p className="muted">
+                  Para dispensar um teste, escolha “Não se aplica” e justifique.
+                  A dispensa fica no histórico e não conta como aprovação.
+                </p>
+              )}
               {draft[key + "Enabled"] && (
                 <Fields
                   items={draft[key]}
@@ -499,8 +553,20 @@ export function Review({
       <aside className="grid gap-4 min-w-0">
         {report && (
           <>
-            <p className="text-amber-300">Prévia sem gravação</p>
-            <Report report={report} pr={draft} />
+            <p ref={previewRef} className="text-amber-300" role="status">
+              Prévia sem gravação
+              {draft.github && " · O GitHub será consultado ao registrar."}
+            </p>
+            <Report
+              report={report}
+              pr={draft}
+              addManual={(check) =>
+                change("manual", [
+                  ...draft.manual,
+                  { check, outcome: "", reference: "" },
+                ])
+              }
+            />
           </>
         )}
         <section className="panel wrap-anywhere">

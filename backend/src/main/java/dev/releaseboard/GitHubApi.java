@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
+import java.security.Principal;
 import java.time.Duration;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -15,6 +16,35 @@ import static dev.releaseboard.Evidence.*;
 
 @RestController
 @RequestMapping("/api/github")
+class GitHubEndpoints {
+    private final GitHubApi github;
+
+    GitHubEndpoints(GitHubApi github) { this.github = github; }
+
+    record ListInput(String repository, int page) {}
+    record ImportInput(String url) {}
+
+    @PostMapping("/pulls")
+    List<GitHubApi.Item> browse(@RequestBody ListInput input, Principal user) {
+        return github.browse(input.repository(), input.page(), user.getName());
+    }
+
+    @PostMapping("/import")
+    PullRequest importPull(@RequestBody ImportInput input, Principal user) {
+        return github.read(input.url(), user.getName());
+    }
+}
+
+@RestControllerAdvice
+class GitHubErrors {
+    @ExceptionHandler(GitHubApi.Failure.class)
+    org.springframework.http.ResponseEntity<?> error(GitHubApi.Failure failure) {
+        return org.springframework.http.ResponseEntity.status(failure.status)
+                .body(Map.of("message", failure.getMessage()));
+    }
+}
+
+@org.springframework.stereotype.Service
 class GitHubApi {
     private static final Pattern LINK = Pattern.compile(
             "https://github[.]com/([a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_.-]{1,100})/pull/([1-9][0-9]{0,9})(?:/(?:files|commits|checks)?)?(?:[?#].*)?");
@@ -62,12 +92,6 @@ class GitHubApi {
         }
     }
 
-    @ExceptionHandler(Failure.class)
-    org.springframework.http.ResponseEntity<?> error(Failure failure) {
-        return org.springframework.http.ResponseEntity.status(failure.status)
-                .body(Map.of("message",failure.getMessage()));
-    }
-
     record Request(String url, String token) {
         @Override public String toString() { return "GitHub import"; }
     }
@@ -82,12 +106,8 @@ class GitHubApi {
     }
     record Item(int number, String title, String author, String branch, boolean draft, String updated) {}
 
-    record ListInput(String repository,int page) {}
-    record ImportInput(String url) {}
-
-    @PostMapping("/pulls")
-    List<Item> browse(@RequestBody ListInput input,java.security.Principal user) {
-        return pulls(new Browse(input.repository(),input.page(),tokens.access(user.getName())));
+    List<Item> browse(String repository, int page, String username) {
+        return pulls(new Browse(repository, page, tokens.access(username)));
     }
 
     List<Item> pulls(Browse request) {
@@ -113,9 +133,8 @@ class GitHubApi {
         return items;
     }
 
-    @PostMapping("/import")
-    PullRequest importPull(@RequestBody ImportInput input,java.security.Principal user) {
-        return load(new Request(input.url(),tokens.access(user.getName())));
+    PullRequest read(String url, String username) {
+        return load(new Request(url, tokens.access(username)));
     }
 
     PullRequest load(Request request) {
@@ -130,7 +149,7 @@ class GitHubApi {
         String head = pr.at("/head/sha").asText("");
         String base = pr.at("/base/sha").asText("");
         int count = pr.path("changed_files").asInt(-1);
-        if (!head.matches("[a-f0-9]{40}") || base.isEmpty() || count < 1 || count > 3000)
+        if (!head.matches("[a-f0-9]{40}") || !base.matches("[a-f0-9]{40}") || count < 1 || count > 3000)
             throw new Failure(422,"O PR precisa ter uma revisão válida e entre 1 e 3.000 arquivos.");
         var files = new LinkedHashSet<String>();
         var current = new HashSet<String>();
@@ -160,7 +179,7 @@ class GitHubApi {
                 || count != end.path("changed_files").asInt(-1))
             throw new Failure(409,"O PR mudou durante a leitura. Importe novamente.");
         try {
-            var origin = new GitHub(repo,head,pr.path("title").asText("").strip(),List.copyOf(unresolved));
+            var origin = new GitHub(repo,head,end.path("title").asText("").strip(),List.copyOf(unresolved),base);
             return new PullRequest(Integer.parseInt(link.group(2)),List.copyOf(files),ci,Map.of(),null,origin);
         } catch (IllegalArgumentException ex) {
             throw new Failure(422,"O PR contém caminhos ou nomes incompatíveis com o ReleaseBoard.");

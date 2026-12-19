@@ -64,4 +64,18 @@ class EvidenceTest {
         assertThrows(IllegalArgumentException.class, () -> new Result(Outcome.PASSED, " "));
         assertThrows(IllegalArgumentException.class, () -> new PullRequest(1, List.of("src/../a"), null, null));
     }
+
+    @Test void onlyManualChecksCanBeExemptedWithAReason() {
+        var reason = new Result(Outcome.NOT_APPLICABLE, "Somente documentação");
+        var pr = new PullRequest(1, files, Map.of(), Map.of("login", reason));
+        var findings = Evidence.evaluate(List.of(ci, manual), pr);
+        assertEquals(State.MISSING, findings.getFirst().state());
+        assertEquals(State.NOT_APPLICABLE, findings.getLast().state());
+        assertEquals(reason, findings.getLast().evidence());
+        assertThrows(IllegalArgumentException.class, () ->
+                new PullRequest(1, files, Map.of("login", reason), null));
+        for (String invalid : List.of("", "  ", "a\0b", "a".repeat(2001))) {
+            assertThrows(IllegalArgumentException.class, () -> new Result(Outcome.NOT_APPLICABLE, invalid));
+        }
+    }
 }

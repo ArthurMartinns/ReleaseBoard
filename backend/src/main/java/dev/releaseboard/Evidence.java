@@ -8,8 +8,8 @@ public final class Evidence {
     private Evidence() {}
 
     public enum Source { CI, MANUAL }
-    public enum Outcome { PASSED, FAILED }
-    public enum State { PASSED, FAILED, MISSING, UNAVAILABLE }
+    public enum Outcome { PASSED, FAILED, NOT_APPLICABLE }
+    public enum State { PASSED, FAILED, MISSING, UNAVAILABLE, NOT_APPLICABLE }
 
     public record Rule(String pattern, Source source, String check) {
         public Rule {
@@ -29,14 +29,18 @@ public final class Evidence {
     public record Result(Outcome outcome, String reference) {
         public Result {
             require(outcome != null && named(reference), "Informe resultado e referência");
+            require(outcome != Outcome.NOT_APPLICABLE || reference.length() <= 2000,
+                    "Justificativa muito longa");
         }
     }
 
-    public record GitHub(String repository, String sha, String title, List<String> unresolved) {
+    // Avaliações anteriores à revalidação não têm o SHA da base.
+    public record GitHub(String repository, String sha, String title, List<String> unresolved, String baseSha) {
         public GitHub {
             require(repository != null && repository.matches("[A-Za-z0-9-]+/[A-Za-z0-9_.-]+")
                     && !repository.endsWith("/.") && !repository.endsWith("/..")
                     && sha != null && sha.matches("[a-f0-9]{40}") && named(title)
+                    && (baseSha == null || baseSha.matches("[a-f0-9]{40}"))
                     && unresolved != null, "Origem GitHub inválida");
             unresolved = List.copyOf(unresolved);
         }
@@ -55,6 +59,8 @@ public final class Evidence {
                     "Informe número positivo e caminhos relativos");
             files = files.stream().distinct().sorted().toList();
             ci = snapshot(ci);
+            require(ci == null || ci.values().stream().noneMatch(r -> r.outcome() == Outcome.NOT_APPLICABLE),
+                    "Somente testes manuais podem ser dispensados");
             manual = snapshot(manual);
         }
 
@@ -86,12 +92,13 @@ public final class Evidence {
             return switch (result.outcome()) {
                 case PASSED -> new Finding(rule, files, State.PASSED, "Verificação passou", result);
                 case FAILED -> new Finding(rule, files, State.FAILED, "Verificação falhou", result);
+                case NOT_APPLICABLE -> new Finding(rule, files, State.NOT_APPLICABLE, "Não se aplica", result);
             };
         }).filter(Objects::nonNull).toList();
     }
 
     private static boolean named(String value) {
-        return value != null && !value.isBlank() && value.equals(value.strip());
+        return value != null && !value.isBlank() && !value.contains("\0") && value.equals(value.strip());
     }
 
     private static boolean validPath(String path) {

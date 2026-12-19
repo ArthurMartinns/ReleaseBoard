@@ -1,6 +1,6 @@
 # ReleaseBoard
 
-O backend identifica verificações exigidas pelos arquivos de um PR e explica quais têm evidência. O escopo segue a [direção B da análise estratégica](docs/analise-estrategica.md). O [plano original](docs/plano-de-produto.md) e a [especificação v0.1](docs/especificacao-tecnica-v0.1.md) descrevem uma proposta mais ampla.
+O backend identifica verificações exigidas pelos arquivos de um PR e explica quais têm evidência. O escopo segue a [direção B da análise estratégica](docs/analise-estrategica.md). O [diagnóstico do projeto](docs/estado-atual.md) registra as decisões recentes e as próximas prioridades. O [plano original](docs/plano-de-produto.md) e a [especificação v0.1](docs/especificacao-tecnica-v0.1.md) descrevem uma proposta mais ampla.
 
 - `backend/` contém o projeto Maven, exemplos e testes.
 - `frontend/` contém a interface React em português. O Maven executa o build do Vite com Tailwind CSS e inclui a interface no JAR.
@@ -54,6 +54,18 @@ Cada conta tem regras próprias. Configurações anteriores à autenticação pe
 3. Escolha **Prévia** para conferir o resultado sem gravar. **Registrar avaliação** salva os dados enviados, o relatório e a data. Não inclua segredos nas referências.
 4. Use **Reavaliar PR**, adicione o teste manual `guest-login` com uma referência e registre novamente. As duas avaliações ficam no histórico. A visão geral considera a última de cada par de repositório e número de PR. Um PR sem regras aplicáveis não conta como aprovado.
 
+### Dispensar um teste manual
+
+Na prévia, clique em **Preencher teste manual** em uma verificação sem registro. Escolha **Não se aplica** e informe uma justificativa de até 2.000 caracteres. A decisão vale para todas as regras manuais com o mesmo nome naquela avaliação. O histórico mostra autor, data e justificativa. Para rever a decisão, reavalie o PR. Ao trocar entre dispensa e execução, informe um novo texto.
+
+Exemplo de campo no PR enviado à API
+
+```json
+{"manual":{"guest-login":{"outcome":"NOT_APPLICABLE","reference":"Apenas documentação interna, sem mudança no login."}}}
+```
+
+O servidor rejeita dispensas em `ci` e justificativas vazias (400). Cada resumo em `/api/history` inclui `checks` (regras acionadas), `pending` (falhas, ausências e fontes indisponíveis) e `exempted` (dispensas, zero nos registros anteriores à V5). A quantidade de aprovações é `checks - pending - exempted`. Pendências têm prioridade no filtro de estado. Sem pendências, um PR com dispensa fica em **Com dispensas**. Apenas PRs com alguma regra acionada e todas aprovadas ficam em **Aprovado**.
+
 A sessão é obrigatória. O GET em `/api/repositories` lista os repositórios da conta e `/api/repositories/{name}` retorna as regras. O POST em `/api/repositories/{name}/preview` recebe `rules` e `pr` sem salvar. A nota opcional `note` aceita até 2.000 caracteres no PR. Cada revisão guarda o autor, o horário e a nota. A reavaliação inicia com a nota em branco. O GET em `/api/history` lista resumos do mais recente ao mais antigo e `/api/history/{id}` retorna o relatório e a avaliação anterior do mesmo PR, quando houver. A interface destaca mudanças nas exigências, nos resultados e nas referências.
 ## GitHub App e OAuth local
 
@@ -75,7 +87,10 @@ O vínculo é opcional. No PUT de regras, `?github=org/repo` define a origem, `?
 
 1. Em **Avaliar PR**, escolha o repositório local com as regras desejadas. Mantenha um repositório local por projeto GitHub, pois o histórico agrupa avaliações pelo nome local e número do PR.
 2. Cole uma URL como `https://github.com/github/docs/pull/47393` e clique em **Importar PR**. A importação substitui o rascunho após confirmação. O servidor usa a conexão GitHub do usuário autenticado.
-3. Confira a revisão e os arquivos. O nome de cada regra CI deve corresponder exatamente ao nome de um check run. Adicione as evidências manuais e escolha **Prévia** ou **Registrar avaliação**. O histórico guarda título, origem e SHA. Uma nova consulta é necessária após novos commits. **Desvincular e editar** converte o rascunho em uma avaliação manual.
+3. Confira a revisão e os arquivos. O nome de cada regra CI deve corresponder exatamente ao nome de um check run. Adicione as evidências manuais e escolha **Prévia** ou **Registrar avaliação**. A prévia usa o rascunho local. Ao registrar uma importação, o servidor consulta novamente o GitHub com a conexão da conta. **Desvincular e editar** converte o rascunho em uma avaliação manual.
+4. Use **Atualizar PR** para consultar a revisão atual. Se projeto, número, SHA do PR, SHA da base e arquivos coincidirem, a interface preserva os testes manuais e a nota. Caso contrário, pede confirmação antes de limpar esses campos. Cancelar mantém o rascunho. Revisões antigas sem SHA da base também precisam ser atualizadas.
+
+Ao integrar pela API, mantenha o objeto `github` completo da importação, incluindo `sha`, `baseSha` e `unresolved`. O registro retorna 409 sem gravar se faltar a base ou se houver divergência de revisão, arquivos, resultados, referências ou checks inconclusivos. Atualize a importação e revise os dados antes de reenviar. Se a consulta ao PR falhar, o registro é interrompido. Se apenas a fonte de checks estiver indisponível nas duas leituras, o relatório pode ser salvo com CI indisponível. O servidor usa o título e os dados do GitHub da nova leitura, preservando os campos locais `manual` e `note`. O detalhe do histórico inclui `githubVerified`, verdadeiro apenas para importações reconsultadas ao gravar. Esse indicador não garante que os checks passaram ou que o PR permaneceu inalterado desde então.
 
 O POST autenticado `/api/github/import` recebe `url`. A leitura inclui caminhos antigos de arquivos renomeados e rejeita listas incompletas, mais de 3.000 arquivos e mudanças de SHA da base ou do PR durante a consulta. Checks indisponíveis, inconclusivos ou com nome duplicado não aprovam regras. A coleta considera até 1.000 check runs com filtro `latest`, sem consultar commit statuses legados. Apenas GitHub.com é aceito.
 
@@ -149,14 +164,19 @@ Cada fonte usa o nome exato da verificação como chave. Informe um resultado po
 |---|---|
 | PASSED | Registro explícito de sucesso |
 | FAILED | Registro explícito de falha, com referência |
+| NOT_APPLICABLE | Dispensa manual com justificativa, sem aprovação |
 | MISSING | Fonte consultada, sem o registro exigido. Use `{}` para zero registros |
 | UNAVAILABLE | Fonte omitida ou `null`. Não é possível concluir se houve teste |
 
 ## Testar e empacotar
 
-Em `backend/`, execute `mvn clean verify` para testar o núcleo, Spring MVC, autenticação e persistência com H2 em memória. Para usar um PostgreSQL exclusivo de teste, configure `RB_TEST_DB_URL`, `RB_TEST_JSON_TYPE=jsonb`, `DB_USER` e `DB_PASSWORD`. O teste grava dados de exemplo. Para iniciar o pacote, execute `java -jar target/releaseboard-0.1.0-SNAPSHOT.jar`.
+Em `frontend/`, execute `npm test` para testar a classificação das avaliações, a troca de resultado e a reutilização de evidências. Os testes usam o executor nativo do Node. Execute `npm run build` para validar a compilação de produção.
+
+Em `backend/`, execute `mvn verify` para compilar a interface, executar os testes do frontend e testar o núcleo, Spring MVC, autenticação e persistência com H2 em memória. O build incremental limpa a cópia dos arquivos gerados pelo Vite em `target/classes/static/assets` antes de copiar a versão atual. Para uma recompilação completa, use `mvn clean verify`.
+
+Para exercitar a API de repositórios com um PostgreSQL exclusivo de teste, configure `RB_TEST_DB_URL`, `RB_TEST_JSON_TYPE=jsonb`, `DB_USER` e `DB_PASSWORD`. O teste grava dados de exemplo. Os testes de OAuth continuam usando H2. Para iniciar o pacote, execute `java -jar target/releaseboard-0.1.0-SNAPSHOT.jar`.
 ## Decisões e limites
 
 `Evidence` avalia dados locais em Java puro. Spring Boot Web fornece HTTP, Jackson e Tomcat (NIO2 para evitar erro de loopback do seletor NIO no Windows). Spring Data JPA e Hibernate persistem a lista ordenada de regras em JSONB via driver PostgreSQL. Spring Boot Test fornece JUnit e MockMvc. O plugin Maven do Spring Boot gera o JAR executável.
 
-O GitHub é consultado sob demanda. A avaliação registra o rascunho fornecido pelo cliente e não revalida o SHA ao salvar. A origem é informativa e não constitui uma assinatura de autenticidade. Não há sincronização por webhook nem bloqueio de merge.
+O GitHub é consultado sob demanda. A revalidação de importações consome chamadas adicionais e representa o momento da consulta. Dados de avaliações manuais são declarados pelo usuário. Não há sincronização por webhook nem bloqueio de merge.

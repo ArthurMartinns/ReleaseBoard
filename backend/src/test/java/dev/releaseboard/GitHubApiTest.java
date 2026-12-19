@@ -36,6 +36,7 @@ class GitHubApiTest {
                 .put("head_sha",sha).put("id",i).put("status","completed")
                 .put("conclusion",i==4?"skipped":"success");
         var pr = mock(meta,files,checks,meta).load(request);
+        assertEquals("b".repeat(40), pr.github().baseSha());
         assertEquals(List.of("new.js","old.js"),pr.files());
         assertEquals(List.of("deploy","lint"),pr.github().unresolved());
         assertEquals(Evidence.Outcome.PASSED,pr.ci().get("test").outcome());

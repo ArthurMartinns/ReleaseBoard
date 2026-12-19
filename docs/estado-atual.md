@@ -1,0 +1,45 @@
+# ReleaseBoard em 19 de dezembro de 2026
+
+## O problema central
+
+Uma mudança em `src/auth/**` pode ter CI verde e continuar sem teste de login manual. O ReleaseBoard identifica qual regra exigiu cada teste, quais arquivos a ativaram e que evidência foi registrada. A direção B da [análise estratégica](analise-estrategica.md) orienta esse escopo. Os planos anteriores de orquestrar releases e deploys ficam fora do fluxo atual.
+
+## Como o produto chegou até aqui
+
+| Etapa no Git | Efeito no produto |
+| --- | --- |
+| `aa31e20` a `b843b5f` | Motor Java, regras persistidas por repositório e API de avaliação |
+| `9654c47` e `c8e8793` | Contas locais, isolamento por proprietário, histórico e migração para PostgreSQL com Flyway |
+| `ba9e3b9` | Interface React para cadastrar regras, avaliar, comparar e localizar pendências |
+| `fe86f1d` e `d0e28ee` | OAuth e leitura de PRs, arquivos e checks com a autorização da conta |
+| `9b2ac75` | Visibilidade de senhas nos formulários de acesso |
+
+O passo seguinte é manter a confiança no relatório quando a revisão muda e quando uma regra gera uma exigência que o QA considera inaplicável.
+
+## Arquitetura e regras
+
+1. **Sessão e propriedade.** Spring Security protege a API com sessão e CSRF. As configurações usam a chave `usuário:repositório`. O histórico usa o usuário autenticado nas consultas. O vínculo com um projeto GitHub é opcional e específico da configuração.
+2. **Edição.** `Workspace.jsx` controla navegação e chamadas. `Editors.jsx` recebe caminhos e resultados locais. `GitHubImport.jsx` consulta o backend. O navegador não recebe o token OAuth. A prévia aceita regras de rascunho e não cria histórico.
+3. **Importação e registro.** `GitHubEndpoints` e `RepositoryApi` usam o mesmo serviço de leitura. Ao registrar uma importação, o backend confere o vínculo antes da consulta e verifica se a configuração mudou durante a leitura. A coleta compara a revisão, a base e a quantidade de arquivos no começo e no fim. A avaliação usa os arquivos, o título e a CI dessa leitura. Nota e resultados manuais são declarações locais.
+4. **Motor.** `Evidence` é independente de HTTP e persistência. Compara caminhos literais ou prefixos terminados em `/**`, com distinção de maiúsculas. Cada regra acionada gera um resultado, mesmo quando várias regras usam o mesmo nome de teste. Resultados são identificados por fonte e nome exato. Uma fonte indisponível é diferente de uma fonte consultada sem registro.
+5. **Histórico.** Cada registro acrescenta uma linha em `rb_evaluation`. O JSONB guarda o PR e o relatório da época. Os resumos usam colunas próprias. A comparação recupera a avaliação anterior do mesmo usuário, nome local e número de PR. A visão geral considera a mais recente de cada par. Ela representa o último registro conhecido e pode ficar desatualizada após novos commits.
+
+## Decisões desta entrega
+
+- Uma dispensa manual exige justificativa. Ela resolve a pendência daquela verificação sem produzir evidência de execução. Um resultado de CI não pode ser dispensado. Se outro teste continua pendente, o PR continua na fila de pendências.
+- O novo campo `exempted` começa em zero na migração V5. As avaliações antigas permanecem legíveis. O servidor só registra `githubVerified` para importações reconsultadas. Uma importação sem `baseSha` exige atualização antes de outro registro.
+- Nova revisão, nova base ou arquivos diferentes impedem o reaproveitamento automático dos testes manuais no editor. Alterações apenas nos checks permitem manter o trabalho local. Uma divergência no registro devolve 409 e preserva o rascunho para revisão.
+- A atualização é sob demanda. Uma consulta completa adicional por registro custa tempo e cota do GitHub. Não há garantia de atualidade depois da última leitura. O registro manual continua disponível e tem origem identificada no detalhe.
+- A interface mantém a paleta e a tipografia do projeto. Na prévia, o foco é identificar e preencher lacunas. No detalhe, o resumo e as evidências mostram o que foi aprovado, o que falta e o que foi dispensado. A validação visual reutilizou a direção Data terminal com a identidade existente (seed 1298769591). Os painéis acompanham o volume de dados sem altura fixa. Os exemplos de validação ficam fora da aplicação.
+
+## Próximas prioridades
+
+| Ordem | Lacuna | Próximo avanço verificável |
+| --- | --- | --- |
+| 1 | A visão geral pode exibir uma aprovação anterior após novo commit. | Consultar a revisão atual sob demanda a partir do histórico e destacar divergências sem alterar o registro original. Medir consumo de cota antes de automatizar consultas. |
+| 2 | Regras podem ser editadas em outra aba entre a prévia e o registro. O histórico preserva as regras acionadas, mas não todo o conjunto configurado. | Versionar a configuração, exigir a versão esperada na gravação pelo editor e testar edições concorrentes. |
+| 3 | Trocar o vínculo de um repositório local pode agrupar PRs de origens distintas. | Definir uma identidade estável por projeto, preservando a navegação de registros legados. Hoje a comparação sinaliza a mudança de origem. |
+| 4 | O navegador recebe todos os resumos para calcular totais e filtrar o histórico. | Paginar no servidor com índice por conta e manter uma consulta separada para a última avaliação de cada PR. Verificar que os totais independem da página. |
+| 5 | Falta medir se as regras detectam omissões úteis no dia a dia. | Em pilotos autorizados, registrar lacunas descobertas, dispensas recorrentes e tempo para configurar regras. Usar os achados para decidir se vale ampliar as integrações. |
+
+Antes de uma implantação compartilhada, revisar o cadastro aberto, a proteção das credenciais locais e a política de retenção. A aplicação continua configurada para uso local. As instruções de execução e o contrato da API estão no [README](../README.md).

@@ -16,7 +16,7 @@ export async function api(path, csrf, data, method = "POST") {
       : {},
   );
   if (!res.ok) {
-    if (path.startsWith("github/")) {
+    if (path.startsWith("github/") || path.endsWith("/evaluations")) {
       const error = await res.json().catch(() => null);
       if (error?.message) throw Error(error.message);
     }

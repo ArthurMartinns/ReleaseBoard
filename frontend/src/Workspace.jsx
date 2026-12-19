@@ -71,6 +71,7 @@ export default function Workspace({ session, logout }) {
       await task();
     } catch (e) {
       setError(e.message);
+      window.scrollTo(0, 0);
     } finally {
       setBusy(false);
     }

@@ -85,6 +85,32 @@
             <goals><goal>exec</goal></goals>
             <configuration><arguments><argument>run</argument><argument>build</argument></arguments></configuration>
           </execution>
+          <execution>
+            <id>frontend-tests</id>
+            <phase>test</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <skip>${skipTests}</skip>
+              <arguments><argument>test</argument></arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-clean-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>refresh-vite-assets</id>
+            <phase>generate-resources</phase>
+            <goals><goal>clean</goal></goals>
+            <configuration>
+              <!-- O Vite muda os nomes a cada build. Limpe só a cópia gerada antes de process-resources. -->
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset><directory>${project.build.outputDirectory}/static/assets</directory></fileset>
+              </filesets>
+            </configuration>
+          </execution>
         </executions>
       </plugin>
       <plugin>

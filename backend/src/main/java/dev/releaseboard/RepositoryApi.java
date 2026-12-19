@@ -13,10 +13,12 @@ class RepositoryApi {
     private final Repositories repositories;
 
     private final Evaluations evaluations;
+    private final GitHubApi githubApi;
 
-    RepositoryApi(Repositories repositories, Evaluations evaluations) {
+    RepositoryApi(Repositories repositories, Evaluations evaluations, GitHubApi githubApi) {
         this.repositories = repositories;
         this.evaluations = evaluations;
+        this.githubApi = githubApi;
     }
 
     @PutMapping
@@ -66,12 +68,36 @@ class RepositoryApi {
 
     @PostMapping("/evaluations")
     SavedReport evaluate(@PathVariable String name, @RequestBody PullRequest pr, java.security.Principal owner) {
-        var config = repositories.findById(key(owner,name))
+        String id = key(owner, name);
+        var config = repositories.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         validateOrigin(config,pr);
+        if (pr.github() != null) {
+            pr = verifyGitHub(pr, owner.getName());
+            // A leitura paginada é externa e pode demorar. Não mantenha uma transação aberta nesse intervalo.
+            var latest = repositories.findById(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+            if (!config.rules().equals(latest.rules()) || !Objects.equals(config.github(), latest.github()))
+                throw new GitHubApi.Failure(409, "As regras ou o vínculo mudaram durante a consulta. Atualize os dados e confira a prévia.");
+        }
         var report = new Report(name, pr.number(), Evidence.evaluate(config.rules(), pr));
         var saved = evaluations.save(new Evaluation(owner.getName(), pr, report));
         return new SavedReport(name, pr.number(), report.findings(), saved.id);
+    }
+
+    private PullRequest verifyGitHub(PullRequest draft, String username) {
+        var origin = draft.github();
+        if (origin.baseSha() == null)
+            throw new GitHubApi.Failure(409, "Esta revisão não tem o SHA da base. Atualize o PR pelo GitHub.");
+        var url = "https://github.com/" + origin.repository() + "/pull/" + draft.number();
+        var current = githubApi.read(url, username);
+        if (!origin.sha().equals(current.github().sha()) || !origin.baseSha().equals(current.github().baseSha())
+                || !draft.files().equals(current.files()))
+            throw new GitHubApi.Failure(409, "A revisão ou os arquivos mudaram. Atualize o PR e reveja os testes manuais.");
+        if (!Objects.equals(draft.ci(), current.ci()) || !origin.unresolved().equals(current.github().unresolved()))
+            throw new GitHubApi.Failure(409, "Os checks mudaram. Atualize o PR para conferir os resultados.");
+        return new PullRequest(current.number(), current.files(), current.ci(), draft.manual(),
+                draft.note(), current.github());
     }
 
     private void validateOrigin(RepositoryConfig config, PullRequest pr) {
