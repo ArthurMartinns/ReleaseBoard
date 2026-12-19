@@ -48,6 +48,18 @@ class Evaluation {
 }
 
 interface Evaluations extends CrudRepository<Evaluation, Long> {
+    @org.springframework.data.jpa.repository.Query("""
+        select e from Evaluation e where e.username = :username and e.id in
+          (select max(r.id) from Evaluation r where r.username = :username group by r.repository, r.prNumber)
+        order by e.id desc
+        """)
+    List<Evaluation> latest(String username);
+    @org.springframework.data.jpa.repository.Query("""
+        select e from Evaluation e where e.username = :username and e.id in
+          (select max(r.id) from Evaluation r where r.username = :username
+           and r.repository = :repository and r.prNumber in :numbers group by r.prNumber)
+        """)
+    List<Evaluation> latestForPage(String username, String repository, List<Integer> numbers);
     record Summary(Long id, String repository, int prNumber, Instant recordedAt, int checks, int pending, int exempted) {}
     List<Summary> findByUsernameOrderByIdDesc(String username);
     Optional<Evaluation> findByIdAndUsername(Long id, String username);

@@ -4,6 +4,7 @@ import {
   FolderGit2,
   History,
   GitPullRequest,
+  ListChecks,
   LogOut,
   Link2,
   Plus,
@@ -11,14 +12,17 @@ import {
 import Brand from "./Brand";
 import GitHubConnection from "./GitHubConnection";
 import { api } from "./api";
-import { Dashboard, HistoryList, Report } from "./History";
+import { Recent, HistoryList, Report } from "./History";
+import PullRequests from "./PullRequests";
 import { Repositories, RuleEditor, Review } from "./Editors";
 
 const pages = [
-  ["Visão geral", LayoutDashboard],
-  ["Repositórios", FolderGit2],
-  ["Avaliar PR", GitPullRequest],
-  ["Histórico", History],
+  [0, "Visão geral", LayoutDashboard],
+  [7, "Pull requests", GitPullRequest],
+  [1, "Repositórios", FolderGit2],
+  [2, "Avaliar PR", ListChecks],
+  [3, "Histórico", History],
+  [6, "GitHub", Link2],
 ];
 
 export default function Workspace({ session, logout }) {
@@ -134,8 +138,8 @@ export default function Workspace({ session, logout }) {
             <LogOut size={18} />
           </button>
         </div>
-        <nav className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1 mt-6 lg:mt-12">
-          {pages.map(([name, Icon], id) => (
+        <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1 mt-6 lg:mt-12">
+          {pages.map(([id, name, Icon]) => (
             <button
               key={name}
               onClick={() => go(id)}
@@ -146,13 +150,6 @@ export default function Workspace({ session, logout }) {
               {name}
             </button>
           ))}
-          <button
-            onClick={() => go(6)}
-            aria-current={active === 6 ? "page" : undefined}
-            className="flex gap-2.5 items-center px-2.5 py-3 rounded-lg text-zinc-400 hover:bg-zinc-800 aria-[current=page]:bg-zinc-800 aria-[current=page]:text-teal-200"
-          >
-            <Link2 size={17} /> GitHub
-          </button>
         </nav>
         <div className="hidden lg:flex mt-auto pt-5 border-t border-zinc-800 items-center gap-2 justify-between">
           <span className="truncate">{session.username}</span>
@@ -165,16 +162,14 @@ export default function Workspace({ session, logout }) {
       <main className="w-full max-w-7xl mx-auto min-w-0 p-4 sm:p-8 xl:p-12">
         <div className="flex flex-wrap items-center justify-between mb-7 gap-4">
           <h1>
-            {screen.id === 6
-              ? "GitHub"
-              : pages[screen.id]?.[0] ||
-                (screen.id === 4
-                  ? screen.repo
-                    ? "Editar regras"
-                    : "Novo repositório"
-                  : "Detalhes da avaliação")}
+            {pages.find(([id]) => id === screen.id)?.[1] ||
+              (screen.id === 4
+                ? screen.repo
+                  ? "Editar regras"
+                  : "Novo repositório"
+                : "Detalhes da avaliação")}
           </h1>
-          {(screen.id === 0 || screen.id === 1) && data && (
+          {[0, 1, 7].includes(screen.id) && data && (
             <button
               className="primary"
               onClick={() => go(screen.id === 1 || !data.repos.length ? 4 : 2)}
@@ -210,7 +205,15 @@ export default function Workspace({ session, logout }) {
             {screen.id === 6 && (
               <GitHubConnection csrf={session.csrf} execute={execute} go={go} />
             )}
-            {screen.id === 0 && <Dashboard {...props} />}
+            {[0, 7].includes(screen.id) && (
+              <PullRequests
+                {...props}
+                csrf={session.csrf}
+                overview={screen.id === 0}
+                initial={screen}
+              />
+            )}
+            {screen.id === 0 && <Recent {...props} />}
             {screen.id === 1 && <Repositories {...props} />}
             {screen.id === 2 && (
               <Review

@@ -104,7 +104,8 @@ class GitHubApi {
     record Browse(String repository, int page, String token) {
         @Override public String toString() { return "GitHub browse"; }
     }
-    record Item(int number, String title, String author, String branch, boolean draft, String updated) {}
+    record Item(int number, String title, String author, String branch, boolean draft, String updated,
+                String baseBranch, String sha, String baseSha) {}
 
     List<Item> browse(String repository, int page, String username) {
         return pulls(new Browse(repository, page, tokens.access(username)));
@@ -128,13 +129,24 @@ class GitHubApi {
         for (var row : rows) {
             items.add(new Item(row.path("number").asInt(), row.path("title").asText(),
                     row.at("/user/login").asText("—"), row.at("/head/ref").asText(),
-                    row.path("draft").asBoolean(),row.path("updated_at").asText()));
+                    row.path("draft").asBoolean(),row.path("updated_at").asText(),
+                    row.at("/base/ref").asText(),row.at("/head/sha").asText(),row.at("/base/sha").asText()));
         }
         return items;
     }
 
     PullRequest read(String url, String username) {
         return load(new Request(url, tokens.access(username)));
+    }
+
+    PullRequest refreshChecks(PullRequest saved, String username) {
+        var origin = saved.github();
+        if (!validRepository(origin.repository())) throw new Failure(400, "Projeto GitHub inválido.");
+        var unresolved = new TreeSet<String>();
+        var ci = checks(origin.repository(), origin.sha(), tokens.access(username), unresolved);
+        var updated = new GitHub(origin.repository(), origin.sha(), origin.title(),
+                List.copyOf(unresolved), origin.baseSha());
+        return new PullRequest(saved.number(), saved.files(), ci, saved.manual(), saved.note(), updated);
     }
 
     PullRequest load(Request request) {

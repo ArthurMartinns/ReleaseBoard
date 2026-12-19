@@ -30,6 +30,49 @@ class RepositoryApiTest {
     @MockitoBean GitHubApi github;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
 
+    @Test @WithMockUser("monitor")
+    @org.springframework.transaction.annotation.Transactional
+    void monitorsOnlyOwnedProjectsAndKeepsHistoryIntact() throws Exception {
+        String repo = "/api/repositories/app";
+        String rules = Files.readString(Path.of("examples/rules.json"));
+        http.perform(put(repo).param("github","org/project").with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        String path = "/api/github/monitor";
+        String body = """
+                {"name":"app","project":"org/project","page":1}
+                """;
+        http.perform(post(path).contentType("application/json").content(body)).andExpect(status().isForbidden());
+        http.perform(post(path).with(user("other")).with(csrf()).contentType("application/json").content(body))
+                .andExpect(status().isNotFound());
+        http.perform(post(path).with(csrf()).contentType("application/json").content(body.replace("org/project","other/app")))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(github);
+        var pr = mapper.readValue(imported, Evidence.PullRequest.class);
+        when(github.read("https://github.com/org/project/pull/42","monitor")).thenReturn(pr);
+        for (int i=0; i<2; i++)
+            http.perform(post(repo+"/evaluations").with(csrf()).contentType("application/json").content(imported))
+                    .andExpect(status().isOk());
+        http.perform(get("/api/pull-requests").with(user("other"))).andExpect(jsonPath("$.length()").value(0));
+        http.perform(get("/api/pull-requests")).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].rulesChanged").value(false))
+                .andExpect(jsonPath("$[0].results[1].state").value("NOT_APPLICABLE"));
+        var origin = pr.github();
+        var same = new GitHubApi.Item(42,"Title","dev","fix",false,"","main",origin.sha(),origin.baseSha());
+        var changed = new GitHubApi.Item(42,"Title","dev","fix",false,"","main","c".repeat(40),origin.baseSha());
+        var base = new GitHubApi.Item(42,"Title","dev","fix",false,"","main",origin.sha(),"d".repeat(40));
+        when(github.browse("org/project",1,"monitor")).thenReturn(java.util.List.of(changed))
+                .thenReturn(java.util.List.of(base)).thenReturn(java.util.List.of(same));
+        when(github.refreshChecks(pr,"monitor")).thenReturn(mapper.readValue(imported.replace("PASSED","FAILED"), Evidence.PullRequest.class))
+                .thenThrow(new GitHubApi.Failure(429,"Limite"));
+        for (String reason : java.util.List.of("HEAD","BASE","CI","UNAVAILABLE"))
+            http.perform(post(path).with(csrf()).contentType("application/json").content(body))
+                    .andExpect(jsonPath("$[0].change").value(reason));
+        http.perform(put(repo).with(csrf()).contentType("application/json").content(rules.replace("guest-login","login")))
+                .andExpect(status().isNoContent());
+        http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].rulesChanged").value(true));
+        http.perform(get("/api/history")).andExpect(jsonPath("$.length()").value(2));
+    }
+
     private final String imported = """
             {"number":42,"files":["src/auth/a"],
              "ci":{"auth":{"outcome":"PASSED","reference":"https://github.com/org/project/runs/35"}},

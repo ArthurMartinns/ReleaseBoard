@@ -1,13 +1,14 @@
 # ReleaseBoard
 
-O backend identifica verificações exigidas pelos arquivos de um PR e explica quais têm evidência. O escopo segue a [direção B da análise estratégica](docs/analise-estrategica.md). O [diagnóstico do projeto](docs/estado-atual.md) registra as decisões recentes e as próximas prioridades. O [plano original](docs/plano-de-produto.md) e a [especificação v0.1](docs/especificacao-tecnica-v0.1.md) descrevem uma proposta mais ampla.
+O ReleaseBoard mostra quais testes ainda faltam em um pull request.
 
-- `backend/` contém o projeto Maven, exemplos e testes.
-- `frontend/` contém a interface React em português. O Maven executa o build do Vite com Tailwind CSS e inclui a interface no JAR.
+Por exemplo, sua equipe pode combinar que toda mudança em `src/auth/` exige um teste automático e uma conferência manual do login de convidado. Se só o teste automático passou, o PR continua pendente até alguém registrar o que aconteceu no teste manual.
 
-## Executar localmente
+## Como rodar
 
-Use JDK 21, Maven 3.9, Node.js 22.12+ com npm e PostgreSQL 18. No Windows, com os binários do PostgreSQL instalados, execute no PowerShell a partir da raiz
+Você vai precisar do JDK 21, Maven 3.9, Node.js 22.12 ou mais recente e PostgreSQL 18.
+
+No Windows, abra o PowerShell na raiz do projeto e rode os comandos abaixo.
 
 ```powershell
 cd backend
@@ -15,168 +16,29 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\postgres.ps1
 mvn spring-boot:run
 ```
 
-O script inicia o banco em 127.0.0.1:55432 e pode ser repetido após reiniciar o computador. Ele usa uma instância própria em `backend/data/pg18` e gera credenciais em `backend/data/pg-admin.key` e `backend/data/postgres.properties`. Mantenha esses arquivos privados e fora do Git. Não remova a pasta `data`. Para parar, encerre primeiro o backend e execute o mesmo script com `-Stop`.
+O Maven também compila a interface em React. Quando o servidor iniciar, abra [127.0.0.1:8080](http://127.0.0.1:8080/) e crie sua conta.
 
-A aplicação atende em http://127.0.0.1:8080/. Execute uma única instância do backend nessa porta. O Flyway aplica as versões em `backend/src/main/resources/db/migration` e o Hibernate valida o esquema. H2 está restrito ao classpath de teste e importação.
+## Experimente com um PR de exemplo
 
-### Docker ou servidor externo
+Você pode fazer esse teste sem conectar o GitHub.
 
-Como alternativa ao script, com o Docker ativo, defina `DB_PASSWORD` no ambiente e rode `docker compose up -d --wait` na raiz. Inicie o Maven no mesmo ambiente, a partir de `backend/`. O volume do Compose é independente do banco do script. As duas opções usam a mesma porta. Para outro servidor, configure `DB_URL`, `DB_USER` e `DB_PASSWORD` apontando a um banco exclusivo vazio ou gerenciado pelas migrations do ReleaseBoard.
+1. Em **Novo repositório**, clique em **Usar regras de exemplo** e depois em **Salvar regras**.
+2. Em **Avaliar PR**, informe o número `42` e o arquivo `src/auth/permissions.ts`.
+3. Em **Integração contínua**, adicione a verificação `auth`, escolha **Passou** e use `local/run/7` como referência.
+4. Clique em **Prévia**.
 
-### Importação única do H2 local
+Você vai ver que o teste manual `guest-login` ficou pendente. É a regra de `src/auth/**` que exige esse teste. Clique em **Preencher teste manual** para registrar o resultado ou justificar por que ele não se aplica a essa mudança.
 
-A instalação migrada já contém os dados no PostgreSQL. O original e sua cópia ficam em `backend/data/releaseboard.mv.db` e `backend/data/backups/pre-postgres.mv.db`. Eles representam o estado anterior à migração e não recebem novos dados.
+## Usando com o GitHub
 
-Para repetir a importação em uma instalação nova com o script acima, mantenha o backend desligado, use uma cópia do H2 feita com o banco fechado e um destino vazio. Em `backend/`, defina `$env:RB_H2_BACKUP="data/backups/pre-postgres"` sem a extensão e execute `mvn "-Dtest=LegacyImportTest" test`. Ao terminar, execute `Remove-Item Env:RB_H2_BACKUP`. O importador usa as credenciais padrão do H2 antigo, exige tabelas vazias, verifica os registros e ajusta as sequências em uma transação.
-## Frontend React
+Em **Repositórios → Editar regras**, preencha **Projeto no GitHub** com o nome do projeto, por exemplo `github/docs`. Depois abra **Pull requests** e escolha um PR para avaliar.
 
-O código está em `frontend/src/`. O arquivo `main.jsx` monta o React, `App.jsx` controla acesso e sessão, `Workspace.jsx` organiza a navegação, `Editors.jsx` contém os formulários e `History.jsx` contém o painel, o histórico e os relatórios. O Tailwind 4 é compilado pelo plugin do Vite a partir de `styles.css` e das classes nos componentes.
+A lista se atualiza a cada cinco minutos enquanto a tela está aberta e visível. Se houver um novo commit ou uma mudança nos checks, o painel sinaliza que a avaliação precisa ser revista.
 
-O Maven instala as dependências e compila o frontend automaticamente. Para desenvolver com atualização instantânea, mantenha o backend ativo e execute em outro terminal, a partir da raiz
+Para acessar repositórios privados, [configure a GitHub App](docs/guia-tecnico.md#github-app-e-oauth-local).
 
-```powershell
-cd frontend
-npm ci
-npm run dev
-```
+## Desenvolvimento
 
-Abra o endereço indicado pelo Vite. O proxy de `/api` usa o backend na porta 8080. O comando `npm run build` gera `frontend/dist/`.
-## Contas locais
+O backend usa Java e Spring Boot. A interface usa React, Vite e Tailwind CSS. Para rodar os testes das duas partes e gerar o JAR, execute `mvn verify` em `backend/`.
 
-Clique em **Criar conta** no primeiro acesso. Use um nome com 3 a 32 letras ASCII, números, hífens ou sublinhados e senha com pelo menos 10 caracteres e até 72 bytes. O cadastro é aberto no servidor local. As senhas são armazenadas com BCrypt. Use **Sair** para encerrar a sessão.
-
-Cada conta tem regras próprias. Configurações anteriores à autenticação permanecem no banco sem proprietário e não são exibidas. Recrie as regras na conta desejada. Não há recuperação de senha nem compartilhamento entre contas.
-
-## Avaliar no navegador
-
-1. Entre em http://127.0.0.1:8080/ e escolha **Novo repositório**, **Usar regras de exemplo** e **Salvar regras**.
-2. Selecione **Avaliar PR**, informe o número 42 e o arquivo `src/auth/permissions.ts`. Adicione uma evidência de integração contínua chamada `auth`, com referência `local/run/7`.
-3. Escolha **Prévia** para conferir o resultado sem gravar. **Registrar avaliação** salva os dados enviados, o relatório e a data. Não inclua segredos nas referências.
-4. Use **Reavaliar PR**, adicione o teste manual `guest-login` com uma referência e registre novamente. As duas avaliações ficam no histórico. A visão geral considera a última de cada par de repositório e número de PR. Um PR sem regras aplicáveis não conta como aprovado.
-
-### Dispensar um teste manual
-
-Na prévia, clique em **Preencher teste manual** em uma verificação sem registro. Escolha **Não se aplica** e informe uma justificativa de até 2.000 caracteres. A decisão vale para todas as regras manuais com o mesmo nome naquela avaliação. O histórico mostra autor, data e justificativa. Para rever a decisão, reavalie o PR. Ao trocar entre dispensa e execução, informe um novo texto.
-
-Exemplo de campo no PR enviado à API
-
-```json
-{"manual":{"guest-login":{"outcome":"NOT_APPLICABLE","reference":"Apenas documentação interna, sem mudança no login."}}}
-```
-
-O servidor rejeita dispensas em `ci` e justificativas vazias (400). Cada resumo em `/api/history` inclui `checks` (regras acionadas), `pending` (falhas, ausências e fontes indisponíveis) e `exempted` (dispensas, zero nos registros anteriores à V5). A quantidade de aprovações é `checks - pending - exempted`. Pendências têm prioridade no filtro de estado. Sem pendências, um PR com dispensa fica em **Com dispensas**. Apenas PRs com alguma regra acionada e todas aprovadas ficam em **Aprovado**.
-
-A sessão é obrigatória. O GET em `/api/repositories` lista os repositórios da conta e `/api/repositories/{name}` retorna as regras. O POST em `/api/repositories/{name}/preview` recebe `rules` e `pr` sem salvar. A nota opcional `note` aceita até 2.000 caracteres no PR. Cada revisão guarda o autor, o horário e a nota. A reavaliação inicia com a nota em branco. O GET em `/api/history` lista resumos do mais recente ao mais antigo e `/api/history/{id}` retorna o relatório e a avaliação anterior do mesmo PR, quando houver. A interface destaca mudanças nas exigências, nos resultados e nas referências.
-## GitHub App e OAuth local
-
-1. Uma vez por servidor, na raiz do projeto, execute `node backend/github-setup.mjs`. Abra o link privado exibido no terminal em até 30 minutos. Confirme a criação de uma GitHub App privada na sua conta pessoal. Não compartilhe o link.
-2. Instale a aplicação nos repositórios desejados. Ela solicita leitura de metadados, pull requests e checks. A aplicação privada destina-se aos repositórios do proprietário. Para uma organização use uma App registrada pelo administrador dessa organização.
-3. Entre no ReleaseBoard e abra **GitHub → Autorizar no GitHub**. Volte pelo mesmo navegador e mantenha o host da sessão local. Use localhost ou 127.0.0.1 nas portas 5173 ou 8080. O login do ReleaseBoard continua separado.
-4. A conexão fica vinculada ao usuário local. O backend usa a autorização nas listagens e importações e renova credenciais próximas do vencimento sob demanda. Caso o acesso seja revogado ou a renovação expire, use **Reconectar**. Sem conexão, a consulta pública continua disponível.
-5. **Desconectar** apaga as credenciais locais. Para remover a autorização também no GitHub, use o link de gerenciamento na mesma tela. A instalação e o histórico de avaliações são independentes.
-
-O assistente salva apenas client ID, segredo OAuth, slug e uma chave aleatória de 32 bytes em `backend/data/github.properties`. Proteja esse arquivo e guarde uma cópia segura separada dos backups PostgreSQL. A perda da chave exige reconectar as contas. Os tokens estão cifrados por AES-GCM na tabela `rb_github_connection`. A chave privada PEM do manifesto não é usada pelo fluxo de usuário.
-
-Para uma GitHub App existente, defina `RB_GITHUB_CLIENT` (client ID), `RB_GITHUB_SECRET`, `RB_GITHUB_SLUG` e `RB_GITHUB_KEY` (32 bytes em Base64). Cadastre os retornos `http://127.0.0.1:8080/api/github/oauth/callback` e `http://localhost:8080/api/github/oauth/callback`. Habilite a expiração dos tokens de usuário. Essas opções de retorno atendem apenas ao desenvolvimento local.
-
-## Importar um PR do GitHub
-
-Em **Repositórios → Editar regras**, preencha **Projeto no GitHub** com `github/docs` ou a URL do projeto e salve. Em **Avaliar PR → Listar PRs abertos**, selecione uma linha para importar a revisão atual. A lista mostra dez PRs por página, ordenados pela última atualização. O filtro procura título, número, autor e branch apenas na página atual. Para projetos privados, conecte sua conta em **GitHub**.
-
-O vínculo é opcional. No PUT de regras, `?github=org/repo` define a origem, `?github=` remove e omitir o parâmetro mantém o valor anterior. O POST autenticado `/api/github/pulls` recebe `repository` e `page` (a partir de 1). O vínculo bloqueia a prévia e o registro de PRs com outra origem GitHub. Avaliações manuais continuam disponíveis.
-
-1. Em **Avaliar PR**, escolha o repositório local com as regras desejadas. Mantenha um repositório local por projeto GitHub, pois o histórico agrupa avaliações pelo nome local e número do PR.
-2. Cole uma URL como `https://github.com/github/docs/pull/47393` e clique em **Importar PR**. A importação substitui o rascunho após confirmação. O servidor usa a conexão GitHub do usuário autenticado.
-3. Confira a revisão e os arquivos. O nome de cada regra CI deve corresponder exatamente ao nome de um check run. Adicione as evidências manuais e escolha **Prévia** ou **Registrar avaliação**. A prévia usa o rascunho local. Ao registrar uma importação, o servidor consulta novamente o GitHub com a conexão da conta. **Desvincular e editar** converte o rascunho em uma avaliação manual.
-4. Use **Atualizar PR** para consultar a revisão atual. Se projeto, número, SHA do PR, SHA da base e arquivos coincidirem, a interface preserva os testes manuais e a nota. Caso contrário, pede confirmação antes de limpar esses campos. Cancelar mantém o rascunho. Revisões antigas sem SHA da base também precisam ser atualizadas.
-
-Ao integrar pela API, mantenha o objeto `github` completo da importação, incluindo `sha`, `baseSha` e `unresolved`. O registro retorna 409 sem gravar se faltar a base ou se houver divergência de revisão, arquivos, resultados, referências ou checks inconclusivos. Atualize a importação e revise os dados antes de reenviar. Se a consulta ao PR falhar, o registro é interrompido. Se apenas a fonte de checks estiver indisponível nas duas leituras, o relatório pode ser salvo com CI indisponível. O servidor usa o título e os dados do GitHub da nova leitura, preservando os campos locais `manual` e `note`. O detalhe do histórico inclui `githubVerified`, verdadeiro apenas para importações reconsultadas ao gravar. Esse indicador não garante que os checks passaram ou que o PR permaneceu inalterado desde então.
-
-O POST autenticado `/api/github/import` recebe `url`. A leitura inclui caminhos antigos de arquivos renomeados e rejeita listas incompletas, mais de 3.000 arquivos e mudanças de SHA da base ou do PR durante a consulta. Checks indisponíveis, inconclusivos ou com nome duplicado não aprovam regras. A coleta considera até 1.000 check runs com filtro `latest`, sem consultar commit statuses legados. Apenas GitHub.com é aceito.
-
-## Reproduzir o exemplo
-
-Use uma conta já criada. A partir da raiz, no PowerShell, execute
-
-```powershell
-cd backend
-$base = "http://127.0.0.1:8080/api"
-$token = Invoke-RestMethod "$base/session" -SessionVariable session
-$cred = Get-Credential -Message "Conta local do ReleaseBoard"
-Invoke-RestMethod "$base/login" -WebSession $session -Method Post -Headers @{"X-CSRF-TOKEN"=$token.csrf} -Body @{username=$cred.UserName;password=$cred.GetNetworkCredential().Password}
-$token = Invoke-RestMethod "$base/session" -WebSession $session
-$headers = @{"X-CSRF-TOKEN"=$token.csrf}
-$url = "$base/repositories/demo"
-Invoke-RestMethod $url -Method Put -WebSession $session -Headers $headers -ContentType application/json -InFile examples/rules.json
-Invoke-RestMethod "$url/evaluations" -Method Post -WebSession $session -Headers $headers -ContentType application/json -InFile examples/pr.json
-Invoke-RestMethod "$base/logout" -Method Post -WebSession $session -Headers $headers
-```
-O PUT cria o repositório local ou substitui todas as regras (204). Use um identificador com letras ASCII, números, hífen ou sublinhado. A lista deve ser não vazia e sem duplicatas. Cada regra exige uma verificação. Para exigir duas, repita o padrão com fontes ou nomes diferentes.
-
-```json
-[
-  {"pattern":"src/auth/**","source":"CI","check":"auth"},
-  {"pattern":"src/auth/**","source":"MANUAL","check":"guest-login"}
-]
-```
-
-O POST em `/evaluations` usa as regras salvas e grava uma nova avaliação no histórico da conta. Repositório desconhecido retorna 404. Padrão inválido ou resultado sem referência retorna 400.
-
-```json
-{
-  "number":42,
-  "files":["src/auth/permissions.ts"],
-  "ci":{"auth":{"outcome":"PASSED","reference":"local/run/7"}},
-  "manual":{}
-}
-```
-
-Resposta esperada (200)
-
-```json
-{
-  "repository": "demo",
-  "number": 42,
-  "findings": [
-    {
-      "rule": {"pattern":"src/auth/**","source":"CI","check":"auth"},
-      "matchedFiles": ["src/auth/permissions.ts"],
-      "state": "PASSED",
-      "reason": "Verificação passou",
-      "evidence": {"outcome":"PASSED","reference":"local/run/7"}
-    },
-    {
-      "rule": {"pattern":"src/auth/**","source":"MANUAL","check":"guest-login"},
-      "matchedFiles": ["src/auth/permissions.ts"],
-      "state": "MISSING",
-      "reason": "Verificação sem registro",
-      "evidence": null
-    }
-  ]
-}
-```
-
-Caminhos são relativos e usam barra normal. A comparação distingue maiúsculas e minúsculas. Aceitam-se arquivos literais ou diretórios com sufixo `/**` para qualquer profundidade. Apenas regras acionadas aparecem, em ordem de cadastro, com arquivos ordenados e sem repetição. Lista de arquivos obrigatória. Nenhuma correspondência produz `findings: []`.
-
-Cada fonte usa o nome exato da verificação como chave. Informe um resultado por nome e uma referência (link ou nota do que foi observado). Para experimentar, substitua `manual` por `{"guest-login":{"outcome":"PASSED","reference":"QA confirmou acesso de convidado"}}`.
-
-| Estado | Interpretação |
-|---|---|
-| PASSED | Registro explícito de sucesso |
-| FAILED | Registro explícito de falha, com referência |
-| NOT_APPLICABLE | Dispensa manual com justificativa, sem aprovação |
-| MISSING | Fonte consultada, sem o registro exigido. Use `{}` para zero registros |
-| UNAVAILABLE | Fonte omitida ou `null`. Não é possível concluir se houve teste |
-
-## Testar e empacotar
-
-Em `frontend/`, execute `npm test` para testar a classificação das avaliações, a troca de resultado e a reutilização de evidências. Os testes usam o executor nativo do Node. Execute `npm run build` para validar a compilação de produção.
-
-Em `backend/`, execute `mvn verify` para compilar a interface, executar os testes do frontend e testar o núcleo, Spring MVC, autenticação e persistência com H2 em memória. O build incremental limpa a cópia dos arquivos gerados pelo Vite em `target/classes/static/assets` antes de copiar a versão atual. Para uma recompilação completa, use `mvn clean verify`.
-
-Para exercitar a API de repositórios com um PostgreSQL exclusivo de teste, configure `RB_TEST_DB_URL`, `RB_TEST_JSON_TYPE=jsonb`, `DB_USER` e `DB_PASSWORD`. O teste grava dados de exemplo. Os testes de OAuth continuam usando H2. Para iniciar o pacote, execute `java -jar target/releaseboard-0.1.0-SNAPSHOT.jar`.
-## Decisões e limites
-
-`Evidence` avalia dados locais em Java puro. Spring Boot Web fornece HTTP, Jackson e Tomcat (NIO2 para evitar erro de loopback do seletor NIO no Windows). Spring Data JPA e Hibernate persistem a lista ordenada de regras em JSONB via driver PostgreSQL. Spring Boot Test fornece JUnit e MockMvc. O plugin Maven do Spring Boot gera o JAR executável.
-
-O GitHub é consultado sob demanda. A revalidação de importações consome chamadas adicionais e representa o momento da consulta. Dados de avaliações manuais são declarados pelo usuário. Não há sincronização por webhook nem bloqueio de merge.
+O [guia técnico](docs/guia-tecnico.md) reúne as instruções para usar Docker, configurar o banco e chamar a API. As decisões do projeto e os próximos passos estão em [Estado atual](docs/estado-atual.md).
