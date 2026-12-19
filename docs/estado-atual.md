@@ -29,14 +29,14 @@ O passo seguinte é manter a confiança no relatório quando a revisão muda e q
 - Uma dispensa manual exige justificativa. Ela resolve a pendência daquela verificação sem produzir evidência de execução. Um resultado de CI não pode ser dispensado. Se outro teste continua pendente, o PR continua na fila de pendências.
 - O novo campo `exempted` começa em zero na migração V5. As avaliações antigas permanecem legíveis. O servidor só registra `githubVerified` para importações reconsultadas. Uma importação sem `baseSha` exige atualização antes de outro registro.
 - Nova revisão, nova base ou arquivos diferentes impedem o reaproveitamento automático dos testes manuais no editor. Alterações apenas nos checks permitem manter o trabalho local. Uma divergência no registro devolve 409 e preserva o rascunho para revisão.
-- A atualização é sob demanda. Uma consulta completa adicional por registro custa tempo e cota do GitHub. Não há garantia de atualidade depois da última leitura. O registro manual continua disponível e tem origem identificada no detalhe.
+- O painel e a central de PRs sincronizam os projetos vinculados a cada cinco minutos enquanto estão visíveis. A consulta compara os commits e os checks aplicáveis com o registro histórico. Ao salvar, uma nova leitura completa confere os arquivos. O registro manual continua disponível e tem origem identificada no detalhe.
 - A interface mantém a paleta e a tipografia do projeto. Na prévia, o foco é identificar e preencher lacunas. No detalhe, o resumo e as evidências mostram o que foi aprovado, o que falta e o que foi dispensado. A validação visual reutilizou a direção Data terminal com a identidade existente (seed 1298769591). Os painéis acompanham o volume de dados sem altura fixa. Os exemplos de validação ficam fora da aplicação.
 
 ## Próximas prioridades
 
 | Ordem | Lacuna | Próximo avanço verificável |
 | --- | --- | --- |
-| 1 | A visão geral pode exibir uma aprovação anterior após novo commit. | Consultar a revisão atual sob demanda a partir do histórico e destacar divergências sem alterar o registro original. Medir consumo de cota antes de automatizar consultas. |
+| 1 | PRs fechados e revisões fora das páginas consultadas aparecem como “A conferir”. | Consultar o estado individual desses PRs e permitir arquivar revisões encerradas. Medir consumo da cota por projeto. |
 | 2 | Regras podem ser editadas em outra aba entre a prévia e o registro. O histórico preserva as regras acionadas, mas não todo o conjunto configurado. | Versionar a configuração, exigir a versão esperada na gravação pelo editor e testar edições concorrentes. |
 | 3 | Trocar o vínculo de um repositório local pode agrupar PRs de origens distintas. | Definir uma identidade estável por projeto, preservando a navegação de registros legados. Hoje a comparação sinaliza a mudança de origem. |
 | 4 | O navegador recebe todos os resumos para calcular totais e filtrar o histórico. | Paginar no servidor com índice por conta e manter uma consulta separada para a última avaliação de cada PR. Verificar que os totais independem da página. |

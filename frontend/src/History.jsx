@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Origin } from "./GitHubImport";
 import { status, summarize } from "./review.mjs";
-import { ArrowUpRight, ChevronRight, GitPullRequest } from "lucide-react";
+import { ChevronRight, GitPullRequest } from "lucide-react";
 
 const date = (value) =>
   new Date(value).toLocaleString("pt-BR", {
@@ -9,87 +9,20 @@ const date = (value) =>
     timeStyle: "short",
   });
 
-export function Dashboard({ repos, history, open, go }) {
-  const keys = new Set();
-  const latest = history.filter((r) => {
-    const key = r.repository + "#" + r.prNumber;
-    if (keys.has(key)) return false;
-    keys.add(key);
-    return true;
-  });
-  const pending = latest.filter((r) => r.pending);
-  const exempted = latest.filter((r) => !r.pending && r.exempted);
-  const stats = [
-    ["Repositórios", repos.length],
-    ["PRs avaliados", latest.length],
-    ["PRs com pendências", pending.length],
-    ["PRs aprovados", latest.filter((r) => status(r) === "Aprovado").length],
-  ];
+export function Recent({ history, open, go }) {
+  if (!history.length) return null;
   return (
-    <div className="grid gap-6">
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-        {stats.map(([label, value]) => (
-          <div className="panel" key={label}>
-            <p className="muted">{label}</p>
-            <p className="text-3xl font-semibold tabular-nums mt-3">{value}</p>
-          </div>
-        ))}
+    <section className="panel mt-5">
+      <div className="flex justify-between gap-2 mb-4">
+        <h2>Atividade recente</h2>
+        <button className="text-teal-300" onClick={() => go(3)}>
+          Ver histórico
+        </button>
       </div>
-      {!history.length ? (
-        <section className="panel">
-          <h2>
-            {repos.length
-              ? "Faça sua primeira avaliação"
-              : "Configure seu primeiro repositório"}
-          </h2>
-          <p className="muted mt-2">
-            {repos.length
-              ? "Informe os arquivos e as evidências no formulário de avaliação."
-              : "Defina qual teste é exigido para cada caminho. Depois, avalie um PR para começar o histórico."}
-          </p>
-          <button className="btn mt-5" onClick={() => go(repos.length ? 2 : 4)}>
-            {repos.length ? "Avaliar PR" : "Configurar regras"}
-            <ArrowUpRight size={16} />
-          </button>
-        </section>
-      ) : (
-        <>
-          <section className="panel">
-            <h2>PRs com pendências</h2>
-            <p className="muted mt-1 mb-4">
-              Última avaliação de cada PR por repositório.
-            </p>
-            {pending.length ? (
-              <Rows rows={pending} open={open} />
-            ) : (
-              <p>Nenhuma pendência registrada.</p>
-            )}
-          </section>
-          {exempted.length > 0 && (
-            <section className="panel">
-              <h2>PRs com dispensas</h2>
-              <p className="muted mt-1 mb-4">
-                Sem pendências, com pelo menos um teste dispensado. Confira a
-                justificativa na avaliação.
-              </p>
-              <Rows rows={exempted} open={open} />
-            </section>
-          )}
-          <section className="panel">
-            <div className="flex justify-between gap-2 mb-4">
-              <h2>Atividade recente</h2>
-              <button className="text-teal-300" onClick={() => go(3)}>
-                Ver histórico
-              </button>
-            </div>
-            <Rows rows={history.slice(0, 5)} open={open} />
-          </section>
-        </>
-      )}
-    </div>
+      <Rows rows={history.slice(0, 5)} open={open} />
+    </section>
   );
 }
-
 function Rows({ rows, open }) {
   return (
     <div className="divide-y divide-zinc-800">
