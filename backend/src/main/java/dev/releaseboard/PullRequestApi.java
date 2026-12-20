@@ -24,7 +24,8 @@ class PullRequestApi {
 
     record Check(String check, Source source, State state) {}
     record Review(long id, String repository, int prNumber, Instant recordedAt, String project,
-                  String title, String file, List<Check> results, boolean rulesChanged) {}
+                  String title, String file, List<Check> results, boolean rulesChanged,
+                  int uncovered, String githubState, Instant githubCheckedAt) {}
 
     @GetMapping("/api/pull-requests")
     List<Review> latest(Principal owner) {
@@ -40,14 +41,44 @@ class PullRequestApi {
             boolean changed = config == null || !applied.equals(config.rules().stream()
                     .filter(rule -> pr.files().stream().anyMatch(rule::matches)).collect(Collectors.toSet()));
             var checks = findings.stream().map(f -> new Check(f.rule().check(), f.rule().source(), f.state())).toList();
+            var covered = findings.stream().flatMap(f -> f.matchedFiles().stream()).collect(Collectors.toSet());
             return new Review(e.id, e.repository, e.prNumber, e.recordedAt,
                     origin == null ? null : origin.repository(), origin == null ? null : origin.title(),
-                    pr.files().isEmpty() ? null : pr.files().getFirst(), checks, changed);
+                    pr.files().isEmpty() ? null : pr.files().getFirst(), checks, changed,
+                    pr.files().size() - covered.size(), e.githubState, e.githubCheckedAt);
         }).toList();
     }
 
     record Request(String name, String project, int page) {}
-    record Live(GitHubApi.Item pull, Long reviewId, String change) {}
+    record Live(GitHubApi.Item pull, Long reviewId, String change, GitHubApi.Lifecycle state) {
+        Live(GitHubApi.Item pull, Long reviewId, String change) {
+            this(pull, reviewId, change, GitHubApi.Lifecycle.OPEN);
+        }
+    }
+
+    @PostMapping("/api/github/monitor/{id}")
+    Live inspect(@PathVariable Long id, Principal owner) {
+        String user = owner.getName();
+        var saved = evaluations.findByIdAndUsername(id, user)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        var origin = saved.snapshot.pr().github();
+        if (origin == null) throw new GitHubApi.Failure(409, "Essa avaliação é manual.");
+        var config = repositories.findById(user + ":" + saved.repository)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!origin.repository().equalsIgnoreCase(config.github()))
+            throw new GitHubApi.Failure(409, "Confira o projeto vinculado antes de consultar o PR.");
+        var checkedAt = Instant.now();
+        var status = github.status(origin.repository(), saved.prNumber, user);
+        observe(saved, status.state(), checkedAt);
+        if (status.state() != GitHubApi.Lifecycle.OPEN)
+            return new Live(status.pull(), saved.id, null, status.state());
+        return compare(config.github(), status.pull(), saved);
+    }
+
+    private void observe(Evaluation saved, GitHubApi.Lifecycle state, Instant checkedAt) {
+        if (evaluations.observe(saved.id, saved.username, state.name(), checkedAt) == 0)
+            throw new GitHubApi.Failure(409, "Há uma consulta mais recente. Sincronize novamente.");
+    }
 
     @PostMapping("/api/github/monitor")
     List<Live> monitor(@RequestBody Request input, Principal owner) {
@@ -58,12 +89,19 @@ class PullRequestApi {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         if (repo.github() == null || !repo.github().equalsIgnoreCase(input.project()))
             throw new GitHubApi.Failure(409, "O vínculo mudou. Recarregue a página.");
+        var checkedAt = Instant.now();
         var page = github.browse(repo.github(), input.page(), user);
         if (page.isEmpty()) return List.of();
         var numbers = page.stream().map(GitHubApi.Item::number).toList();
         var reviews = evaluations.latestForPage(user, repo.shortName(), numbers).stream()
                 .collect(Collectors.toMap(e -> e.prNumber, e -> e));
-        return page.stream().map(pull -> compare(repo.github(), pull, reviews.get(pull.number()))).toList();
+        return page.stream().map(pull -> {
+            var saved = reviews.get(pull.number());
+            var live = compare(repo.github(), pull, saved);
+            if (live.reviewId() != null && saved.githubState != null && !"OPEN".equals(saved.githubState))
+                observe(saved, GitHubApi.Lifecycle.OPEN, checkedAt);
+            return live;
+        }).toList();
     }
 
     private Live compare(String project, GitHubApi.Item pull, Evaluation saved) {

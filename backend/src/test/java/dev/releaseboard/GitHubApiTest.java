@@ -29,6 +29,20 @@ class GitHubApiTest {
         });
     }
 
+    @Test void requiresExplicitGitHubStateAndMatchingNumber() {
+        var row = ((com.fasterxml.jackson.databind.node.ObjectNode)meta.deepCopy()).put("number",7).put("state","closed");
+        var api = mock();
+        assertThrows(GitHubApi.Failure.class, () -> api.parseStatus(row,7));
+        assertEquals(GitHubApi.Lifecycle.CLOSED, api.parseStatus(row.put("merged",false),7).state());
+        assertEquals(GitHubApi.Lifecycle.MERGED, api.parseStatus(row.put("merged",true),7).state());
+        assertThrows(GitHubApi.Failure.class, () -> api.parseStatus(row,8));
+        row.put("state","open");
+        assertThrows(GitHubApi.Failure.class, () -> api.parseStatus(row,7));
+        assertEquals(GitHubApi.Lifecycle.OPEN, api.parseStatus(row.put("merged",false),7).state());
+        row.remove("base");
+        assertThrows(GitHubApi.Failure.class, () -> api.parseStatus(row,7));
+    }
+
     @Test void importsRenameAndChecks() {
         var checks = mapper.createObjectNode().put("total_count",4);
         var runs = checks.putArray("check_runs");
