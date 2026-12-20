@@ -207,9 +207,21 @@ function Fields({ items, update, rules = false, checks = [], listId }) {
   );
 }
 
-export function RuleEditor({ repo, repos, save, execute, changed, go }) {
+export function RuleEditor({
+  repo,
+  repos,
+  pattern,
+  save,
+  execute,
+  changed,
+  go,
+}) {
   const [name, setName] = useState(repo?.name ?? "");
-  const [rules, setRules] = useState(repo?.rules ?? [blankRule]);
+  const [rules, setRules] = useState(() =>
+    pattern
+      ? [{ ...blankRule, pattern }, ...repo.rules]
+      : (repo?.rules ?? [blankRule]),
+  );
   const [github, setGithub] = useState(repo?.github ?? "");
   function submit(e) {
     e.preventDefault();
@@ -399,7 +411,7 @@ export function Review({
         github: draft.github,
       };
       const data = await evaluate(name, pr, preview);
-      if (preview) setReport(data);
+      if (preview) setReport({ data, pr });
     });
   }
   return (
@@ -558,8 +570,8 @@ export function Review({
               {draft.github && " · O GitHub será consultado ao registrar."}
             </p>
             <Report
-              report={report}
-              pr={draft}
+              report={report.data}
+              pr={report.pr}
               addManual={(check) =>
                 change("manual", [
                   ...draft.manual,

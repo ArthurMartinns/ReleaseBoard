@@ -18,7 +18,8 @@ export async function api(path, csrf, data, method = "POST") {
   if (!res.ok) {
     if (path.startsWith("github/") || path.endsWith("/evaluations")) {
       const error = await res.json().catch(() => null);
-      if (error?.message) throw Error(error.message);
+      if (error?.message)
+        throw Object.assign(Error(error.message), { status: res.status });
     }
     const reason = {
       400:

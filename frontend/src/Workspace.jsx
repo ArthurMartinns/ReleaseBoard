@@ -61,7 +61,7 @@ export default function Workspace({ session, logout }) {
     if (id === screen.id && id < 4) return;
     if (busy && !saved) return;
     if (!saved && dirty && !confirm("Descartar alterações não salvas?")) return;
-    setDirty(false);
+    setDirty(id === 4 && !!params.pattern);
     setError("");
     setNotice("");
     setScreen({ id, ...params });
@@ -225,10 +225,22 @@ export default function Workspace({ session, logout }) {
             )}
             {screen.id === 3 && <HistoryList {...props} />}
             {screen.id === 4 && (
-              <RuleEditor {...props} repo={screen.repo} save={save} />
+              <RuleEditor
+                {...props}
+                repo={screen.repo}
+                pattern={screen.pattern}
+                save={save}
+              />
             )}
             {screen.id === 5 && (
-              <Report {...screen.detail} open={open} go={go} />
+              <Report
+                {...screen.detail}
+                open={open}
+                go={go}
+                repo={data.repos.find(
+                  (r) => r.name === screen.detail.report.repository,
+                )}
+              />
             )}
           </fieldset>
         )}
