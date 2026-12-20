@@ -85,7 +85,15 @@ O painel e a central consultam os dados ao abrir e a cada cinco minutos enquanto
 
 O GET autenticado `/api/pull-requests` seleciona a última avaliação de cada par de nome local e número e compara as regras atuais com as acionadas na revisão. O POST `/api/github/monitor` recebe `name`, `project` e `page` e valida o vínculo da conta. Ele compara os SHAs do PR e da base e consulta os checks de CI aplicáveis quando a revisão coincide. Mudanças de resultado ou referência também pedem reavaliação. O histórico permanece como registro da decisão original.
 
-**A conferir** sinaliza que uma avaliação importada ficou fora da lista consultada, houve divergência entre consultas ou faltou acesso aos checks. Isso pode ocorrer com PRs fechados, projetos desvinculados ou páginas ainda não carregadas. **Avaliar** importa a revisão do GitHub no editor. **Reavaliar** recupera testes manuais apenas quando projeto, número, revisões e arquivos coincidem. Clique no identificador de um PR avaliado para ler o relatório salvo.
+Para cada vínculo, a sincronização consulta individualmente até três PRs avaliados que ficaram fora das páginas carregadas. A prioridade é dos que nunca foram consultados individualmente, depois dos consultados há mais tempo. Cada consulta consome cota do GitHub e pode exigir outra leitura dos checks. O botão **Conferir** permite antecipar a consulta de um PR específico.
+
+O POST `/api/github/monitor/{id}` recebe o **ID da avaliação**, exige sessão e CSRF e verifica o proprietário e o vínculo atual. O servidor lê [o PR no GitHub](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). A migração V6 adiciona `github_state` e `github_checked_at` ao registro, sem alterar o relatório original. Só uma resposta explícita de fechamento move o PR para **Encerrados**, como **Fechado** ou **Integrado**. Ele sai das contagens da fila. Se reaparecer na lista de abertos ou uma consulta individual confirmar a reabertura, retorna ao acompanhamento. A sincronização automática pula os já encerrados na consulta individual.
+
+Falta de acesso, inclusive erro 404, não confirma encerramento. **A conferir** sinaliza que a revisão atual ainda não pôde ser confirmada. **Avaliar** importa a revisão do GitHub no editor. **Reavaliar** recupera testes manuais apenas quando projeto, número, revisões e arquivos coincidem. Clique no identificador de um PR avaliado para ler o relatório salvo.
+
+**Arquivos sem regra** filtra PRs com caminhos que nenhuma regra acionada incluiu em `matchedFiles`. O campo `uncovered` em `/api/pull-requests` conta caminhos distintos da avaliação. O painel omite desse indicador revisões desatualizadas, a conferir ou encerradas. A prévia e o detalhe mostram os caminhos. O aviso é informativo e preserva o resultado das verificações exigidas.
+
+No detalhe salvo, abra o aviso e use **Criar regra**. A primeira linha do editor já vem com o caminho exato. Escolha a fonte, informe a verificação e salve. O atalho fica oculto quando a origem importada não corresponde ao vínculo atual, alguma regra já abrange o arquivo ou o caminho contém caracteres incompatíveis com uma regra literal. O histórico conserva a avaliação original.
 
 ## Importar um PR do GitHub
 
