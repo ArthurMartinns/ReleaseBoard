@@ -23,6 +23,10 @@ class Evaluation {
     int checks;
     int pending;
     int exempted;
+    // Última observação do monitor. O relatório salvo permanece no snapshot.
+    @Column(length=12)
+    String githubState;
+    Instant githubCheckedAt;
     @JdbcTypeCode(SqlTypes.JSON)
     Snapshot snapshot;
 
@@ -48,6 +52,14 @@ class Evaluation {
 }
 
 interface Evaluations extends CrudRepository<Evaluation, Long> {
+    @org.springframework.transaction.annotation.Transactional
+    @org.springframework.data.jpa.repository.Modifying(clearAutomatically=true, flushAutomatically=true)
+    @org.springframework.data.jpa.repository.Query("""
+        update Evaluation e set e.githubState = :state, e.githubCheckedAt = :checkedAt
+        where e.id = :id and e.username = :username
+          and (e.githubCheckedAt is null or e.githubCheckedAt <= :checkedAt)
+        """)
+    int observe(Long id, String username, String state, Instant checkedAt);
     @org.springframework.data.jpa.repository.Query("""
         select e from Evaluation e where e.username = :username and e.id in
           (select max(r.id) from Evaluation r where r.username = :username group by r.repository, r.prNumber)

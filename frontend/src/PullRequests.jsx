@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { GitPullRequest, RefreshCw, ArrowUpRight } from "lucide-react";
 import { api } from "./api";
-import { buildRows, stages } from "./monitor.mjs";
+import { archivedStages, buildRows, linked, stages } from "./monitor.mjs";
+import useMonitor from "./useMonitor";
 import { sameRevision } from "./review.mjs";
 
 const colors = {
@@ -9,6 +10,8 @@ const colors = {
   Desatualizado: "text-amber-300",
   "Com pendências": "text-amber-200",
   Aprovado: "text-teal-300",
+  Integrado: "text-teal-200",
+  Fechado: "text-zinc-300",
 };
 const fmt = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
@@ -25,86 +28,6 @@ const needsReview = (row) =>
     "A conferir",
   ].includes(row.stage);
 
-function useMonitor(repos, csrf) {
-  const [snapshot, setSnapshot] = useState({
-    reviews: [],
-    projects: [],
-    errors: [],
-  });
-  const [loading, setLoading] = useState(false);
-  const [pages, setPages] = useState(new Map());
-  const [version, setVersion] = useState(0);
-  useEffect(() => {
-    let stopped = false,
-      running = false,
-      next = 0;
-    async function sync() {
-      if (running || document.hidden || Date.now() < next) return;
-      running = true;
-      setLoading(true);
-      const projects = [],
-        errors = [];
-      try {
-        const reviews = await api("pull-requests");
-        for (const repo of repos) {
-          if (!repo.github) continue;
-          const entries = [];
-          try {
-            let more = false;
-            for (let page = 1; page <= (pages.get(repo.name) || 1); page++) {
-              if (stopped) return;
-              const batch = await api("github/monitor", csrf, {
-                name: repo.name,
-                project: repo.github,
-                page,
-              });
-              entries.push(...batch);
-              more = batch.length === 10;
-              if (!more) break;
-            }
-            projects.push({
-              repository: repo.name,
-              project: repo.github,
-              entries,
-              more,
-            });
-          } catch (e) {
-            errors.push(repo.name + " · " + e.message);
-          }
-        }
-        if (!stopped)
-          setSnapshot({ reviews, projects, errors, time: new Date() });
-      } catch (e) {
-        if (!stopped)
-          setSnapshot((previous) => ({
-            ...previous,
-            projects: [],
-            errors: [e.message],
-          }));
-      } finally {
-        running = false;
-        next = Date.now() + 300000;
-        if (!stopped) setLoading(false);
-      }
-    }
-    sync();
-    const timer = setInterval(sync, 15000);
-    document.addEventListener("visibilitychange", sync);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", sync);
-    };
-  }, [repos, csrf, pages, version]);
-  return {
-    ...snapshot,
-    loading,
-    refresh: () => setVersion((v) => v + 1),
-    more: (name) =>
-      setPages((prev) => new Map(prev).set(name, (prev.get(name) || 1) + 1)),
-  };
-}
-
 function ratio(row, source) {
   if (!row.review || ["Desatualizado", "A conferir"].includes(row.stage))
     return "—";
@@ -115,11 +38,15 @@ function ratio(row, source) {
   );
 }
 
-function Queue({ rows, open, start }) {
+function Queue({ rows, open, start, repos, sync, execute }) {
   return (
     <div className="divide-y divide-zinc-800">
       {rows.map((row) => {
         const pull = row.live?.pull;
+        const canCheck =
+          (row.archived || !pull) &&
+          repos.some((repo) => linked(row.review, repo));
+        const canStart = pull && !row.archived;
         const label = row.repository + " #" + row.prNumber;
         return (
           <article
@@ -149,7 +76,8 @@ function Queue({ rows, open, start }) {
                     " → " +
                     pull.baseBranch +
                     " · "}
-                {row.updated && fmt.format(new Date(row.updated))}
+                {Number.isFinite(Date.parse(row.updated)) &&
+                  fmt.format(new Date(row.updated))}
               </p>
             </div>
             <div className="flex md:justify-end gap-4 tabular-nums min-w-0">
@@ -165,12 +93,32 @@ function Queue({ rows, open, start }) {
             <div className="wrap-anywhere row-start-2 md:row-auto">
               <p className={colors[row.stage]}>{row.stage}</p>
               {row.reason && <p className="muted">{row.reason}</p>}
+              {row.uncovered > 0 && (
+                <p className="text-amber-200 text-xs mt-1">
+                  {row.uncovered === 1
+                    ? "1 arquivo sem regra"
+                    : row.uncovered + " arquivos sem regra"}
+                </p>
+              )}
             </div>
             <button
               className="btn justify-self-end max-md:col-start-2 max-md:row-start-2 max-md:row-span-2"
-              onClick={() => (pull ? start(row) : open(row.review))}
+              disabled={canCheck && sync.loading}
+              onClick={() =>
+                canCheck
+                  ? execute(() => sync.check(row.review))
+                  : canStart
+                    ? start(row)
+                    : open(row.review)
+              }
             >
-              {pull ? (row.review ? "Reavaliar" : "Avaliar") : "Detalhes"}
+              {canCheck
+                ? "Conferir"
+                : canStart
+                  ? row.review
+                    ? "Reavaliar"
+                    : "Avaliar"
+                  : "Detalhes"}
             </button>
           </article>
         );
@@ -240,14 +188,19 @@ export default function PullRequests({
   const [query, setQuery] = useState("");
   const [repository, setRepository] = useState("");
   const [stage, setStage] = useState(initial.stage || "");
-  useEffect(() => {
+  const [archived, setArchived] = useState(!!initial.archived);
+  useLayoutEffect(() => {
     setQuery("");
     setRepository(initial.repository || "");
     setStage(initial.stage || "");
+    setArchived(!!initial.archived);
   }, [initial]);
-  const rows = buildRows(sync.reviews, sync.projects);
+  const all = buildRows(sync.reviews, sync.projects);
+  const rows = all.filter((r) => !r.archived);
+  const ended = all.filter((r) => r.archived);
+  const gaps = rows.filter((r) => r.uncovered > 0).length;
   const attention = rows.filter(needsReview);
-  const filtered = rows.filter((row) => {
+  const filtered = (archived ? ended : rows).filter((row) => {
     const pull = row.live?.pull;
     const haystack = [
       row.repository,
@@ -262,7 +215,11 @@ export default function PullRequests({
     return (
       (!repository || row.repository === repository) &&
       (!stage ||
-        (stage === "attention" ? needsReview(row) : row.stage === stage)) &&
+        (stage === "attention"
+          ? needsReview(row)
+          : stage === "gaps"
+            ? row.uncovered > 0
+            : row.stage === stage)) &&
       haystack.toLowerCase().includes(query.trim().toLowerCase())
     );
   });
@@ -310,6 +267,11 @@ export default function PullRequests({
           {error}
         </p>
       ))}
+      {sync.notice && (
+        <p role="status" className="text-teal-200">
+          {sync.notice}
+        </p>
+      )}
       {overview && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-px rounded-xl overflow-hidden bg-zinc-800">
           {stats.map(([label, filter, count]) => (
@@ -322,6 +284,52 @@ export default function PullRequests({
               <span className="block text-2xl tabular-nums mt-2">
                 {sync.time ? count : "—"}
               </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {overview ? (
+        (gaps > 0 || ended.length > 0) && (
+          <div className="flex gap-5 flex-wrap">
+            {gaps > 0 && (
+              <button
+                className="text-amber-200 hover:underline"
+                onClick={() => go(7, { stage: "gaps" })}
+              >
+                {gaps === 1
+                  ? "1 PR com arquivos sem regra"
+                  : gaps + " PRs com arquivos sem regra"}
+              </button>
+            )}
+            {ended.length > 0 && (
+              <button
+                className="text-teal-300 hover:underline"
+                onClick={() => go(7, { archived: true })}
+              >
+                Encerrados ({ended.length})
+              </button>
+            )}
+          </div>
+        )
+      ) : (
+        <div className="flex gap-5 border-b border-zinc-800">
+          {[false, true].map((value) => (
+            <button
+              key={String(value)}
+              aria-pressed={archived === value}
+              className={
+                archived === value
+                  ? "pb-3 border-b-2 border-teal-300 text-teal-200"
+                  : "pb-3 text-zinc-400 hover:text-white"
+              }
+              onClick={() => {
+                setArchived(value);
+                setStage("");
+              }}
+            >
+              {value
+                ? "Encerrados (" + ended.length + ")"
+                : "Em acompanhamento (" + rows.length + ")"}
             </button>
           ))}
         </div>
@@ -365,8 +373,11 @@ export default function PullRequests({
               onChange={(e) => setStage(e.target.value)}
             >
               <option value="">Todas as situações</option>
-              <option value="attention">Precisam de revisão</option>
-              {stages.map((s) => (
+              {!archived && (
+                <option value="attention">Precisam de revisão</option>
+              )}
+              {!archived && <option value="gaps">Arquivos sem regra</option>}
+              {(archived ? archivedStages : stages).map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </select>
@@ -375,9 +386,18 @@ export default function PullRequests({
         {shown.length ? (
           <>
             <p className="muted">
-              Testes aprovados por fonte · última avaliação
+              {archived
+                ? "Abra o número do PR para ver a última avaliação. Use Conferir para verificar se ele reabriu."
+                : "Testes aprovados por fonte · última avaliação"}
             </p>
-            <Queue rows={shown} open={open} start={start} />
+            <Queue
+              rows={shown}
+              open={open}
+              start={start}
+              repos={repos}
+              sync={sync}
+              execute={execute}
+            />
           </>
         ) : (
           <p className="muted">
@@ -391,6 +411,7 @@ export default function PullRequests({
           </p>
         )}
         {!overview &&
+          !archived &&
           sync.projects
             .filter(
               (p) => p.more && (!repository || repository === p.repository),

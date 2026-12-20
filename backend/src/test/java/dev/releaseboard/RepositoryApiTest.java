@@ -73,6 +73,54 @@ class RepositoryApiTest {
         http.perform(get("/api/history")).andExpect(jsonPath("$.length()").value(2));
     }
 
+    @Test @WithMockUser("lifecycle")
+    @org.springframework.transaction.annotation.Transactional
+    void archivesConfirmedClosuresAndRestoresReopenedPulls() throws Exception {
+        String repo = "/api/repositories/app";
+        String rules = Files.readString(Path.of("examples/rules.json"));
+        http.perform(put(repo).param("github","org/project").with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        var content = imported.replace("\"src/auth/a\"", "\"src/auth/a\",\"docs/guide.md\"");
+        var pr = mapper.readValue(content, Evidence.PullRequest.class);
+        when(github.read("https://github.com/org/project/pull/42","lifecycle")).thenReturn(pr);
+        http.perform(post(repo+"/evaluations").with(csrf()).contentType("application/json").content(content))
+                .andExpect(status().isOk());
+        var latest = http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].uncovered").value(1))
+                .andReturn().getResponse().getContentAsByteArray();
+        long id = mapper.readTree(latest).get(0).get("id").asLong();
+        String path = "/api/github/monitor/" + id;
+        http.perform(post(path)).andExpect(status().isForbidden());
+        http.perform(post(path).with(user("other")).with(csrf())).andExpect(status().isNotFound());
+        verify(github,never()).status(anyString(),anyInt(),anyString());
+        var pull = new GitHubApi.Item(42,"Title","dev","fix",false,"","main",pr.github().sha(),pr.github().baseSha());
+        when(github.status("org/project",42,"lifecycle"))
+                .thenThrow(new GitHubApi.Failure(404,"Sem acesso"))
+                .thenReturn(new GitHubApi.PullStatus(pull, GitHubApi.Lifecycle.CLOSED))
+                .thenThrow(new GitHubApi.Failure(429,"Limite"))
+                .thenReturn(new GitHubApi.PullStatus(pull, GitHubApi.Lifecycle.MERGED));
+        http.perform(post(path).with(csrf())).andExpect(status().isNotFound());
+        http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].githubState").doesNotExist());
+        http.perform(post(path).with(csrf())).andExpect(jsonPath("$.state").value("CLOSED"));
+        http.perform(post(path).with(csrf())).andExpect(status().isTooManyRequests());
+        http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].githubState").value("CLOSED"))
+                .andExpect(jsonPath("$[0].githubCheckedAt").isNotEmpty());
+        verify(github,never()).refreshChecks(any(),anyString());
+        when(github.browse("org/project",1,"lifecycle")).thenReturn(java.util.List.of(pull));
+        when(github.refreshChecks(pr,"lifecycle")).thenReturn(pr);
+        http.perform(post("/api/github/monitor").with(csrf()).contentType("application/json").content("""
+                {"name":"app","project":"org/project","page":1}
+                """)).andExpect(jsonPath("$[0].state").value("OPEN"));
+        http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].githubState").value("OPEN"));
+        http.perform(post(path).with(csrf())).andExpect(jsonPath("$.state").value("MERGED"));
+        http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].githubState").value("MERGED"));
+        http.perform(get("/api/history")).andExpect(jsonPath("$.length()").value(1));
+        http.perform(get("/api/history/"+id)).andExpect(jsonPath("$.pr.github.title").value("Título antigo"));
+        http.perform(put(repo).param("github","org/other").with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        http.perform(post(path).with(csrf())).andExpect(status().isConflict());
+        verify(github,times(4)).status(anyString(),anyInt(),anyString());
+    }
+
     private final String imported = """
             {"number":42,"files":["src/auth/a"],
              "ci":{"auth":{"outcome":"PASSED","reference":"https://github.com/org/project/runs/35"}},

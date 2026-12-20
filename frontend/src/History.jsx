@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { Origin } from "./GitHubImport";
-import { status, summarize } from "./review.mjs";
+import {
+  canSuggestRule,
+  status,
+  summarize,
+  uncoveredFiles,
+} from "./review.mjs";
 import { ChevronRight, GitPullRequest } from "lucide-react";
 
 const date = (value) =>
@@ -187,6 +192,7 @@ function Comparison({ previous, findings, github, open }) {
 
 export function Report({
   report,
+  repo,
   pr,
   go,
   author,
@@ -197,6 +203,7 @@ export function Report({
   addManual,
 }) {
   const counts = summarize(report.findings);
+  const uncovered = uncoveredFiles(pr.files, report.findings);
   return (
     <section
       className={
@@ -235,6 +242,37 @@ export function Report({
               </div>
             ))}
           </dl>
+        )}
+        {uncovered.length > 0 && (
+          <details className="my-4 border-l-2 border-amber-300 pl-3">
+            <summary className="cursor-pointer text-amber-200">
+              {uncovered.length === 1
+                ? "1 arquivo sem regra"
+                : uncovered.length + " arquivos sem regra"}
+            </summary>
+            <p className="muted mt-2">
+              Estes caminhos não exigem verificações pelas regras desta
+              avaliação.
+            </p>
+            {uncovered.map((path) => (
+              <div
+                className="flex flex-wrap items-baseline justify-between gap-2 mt-3"
+                key={path}
+              >
+                <code>{path}</code>
+                {go && canSuggestRule(path, repo, pr.github) && (
+                  <button
+                    type="button"
+                    className="text-teal-300 hover:underline"
+                    aria-label={"Criar regra para " + path}
+                    onClick={() => go(4, { repo, pattern: path })}
+                  >
+                    Criar regra
+                  </button>
+                )}
+              </div>
+            ))}
+          </details>
         )}
         {pr?.github && <Origin pr={pr} />}
         {pr?.note && (

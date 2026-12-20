@@ -11,6 +11,22 @@ export function summarize(findings) {
   return { checks, passed, exempted, pending: checks - passed - exempted };
 }
 
+export function uncoveredFiles(files, findings) {
+  const matched = new Set(findings.flatMap((f) => f.matchedFiles));
+  return [...new Set(files)].filter((path) => !matched.has(path));
+}
+
+export function canSuggestRule(path, repo, origin) {
+  if (!repo || /[*?\r\n]/.test(path)) return false;
+  if (origin && origin.repository.toLowerCase() !== repo.github?.toLowerCase())
+    return false;
+  return !repo.rules.some(({ pattern }) =>
+    pattern.endsWith("/**")
+      ? path.startsWith(pattern.slice(0, -2))
+      : path === pattern,
+  );
+}
+
 export function sameRevision(draft, current) {
   const origin = draft.github;
   const next = current.github;

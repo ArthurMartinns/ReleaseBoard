@@ -106,6 +106,34 @@ class GitHubApi {
     }
     record Item(int number, String title, String author, String branch, boolean draft, String updated,
                 String baseBranch, String sha, String baseSha) {}
+    enum Lifecycle { OPEN, CLOSED, MERGED }
+    record PullStatus(Item pull, Lifecycle state) {}
+
+    private Item item(JsonNode row) {
+        return new Item(row.path("number").asInt(), row.path("title").asText(),
+                row.at("/user/login").asText("—"), row.at("/head/ref").asText(),
+                row.path("draft").asBoolean(), row.path("updated_at").asText(),
+                row.at("/base/ref").asText(), row.at("/head/sha").asText(), row.at("/base/sha").asText());
+    }
+
+    PullStatus status(String project, int number, String username) {
+        if (!validRepository(project) || number <= 0) throw new Failure(400, "Projeto ou PR inválido.");
+        var row = transport.get(project + "/pulls/" + number, tokens.access(username));
+        return parseStatus(row, number);
+    }
+
+    PullStatus parseStatus(JsonNode row, int number) {
+        var pull = item(row);
+        if (pull.number() != number || !row.path("merged").isBoolean())
+            throw new Failure(502, "O GitHub não confirmou o estado do PR.");
+        boolean merged = row.get("merged").booleanValue();
+        if ("closed".equals(row.path("state").asText()))
+            return new PullStatus(pull, merged ? Lifecycle.MERGED : Lifecycle.CLOSED);
+        if (!"open".equals(row.path("state").asText()) || merged
+                || !pull.sha().matches("[a-f0-9]{40}") || !pull.baseSha().matches("[a-f0-9]{40}"))
+            throw new Failure(502, "O GitHub não confirmou a revisão atual.");
+        return new PullStatus(pull, Lifecycle.OPEN);
+    }
 
     List<Item> browse(String repository, int page, String username) {
         return pulls(new Browse(repository, page, tokens.access(username)));
@@ -126,12 +154,7 @@ class GitHubApi {
         }
         if (!rows.isArray()) throw new Failure(502,"Resposta inesperada do GitHub.");
         var items = new ArrayList<Item>();
-        for (var row : rows) {
-            items.add(new Item(row.path("number").asInt(), row.path("title").asText(),
-                    row.at("/user/login").asText("—"), row.at("/head/ref").asText(),
-                    row.path("draft").asBoolean(),row.path("updated_at").asText(),
-                    row.at("/base/ref").asText(),row.at("/head/sha").asText(),row.at("/base/sha").asText()));
-        }
+        for (var row : rows) items.add(item(row));
         return items;
     }
 

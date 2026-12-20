@@ -18,6 +18,30 @@ export const stages = [
   "Aprovado",
 ];
 
+const closed = { MERGED: "Integrado", CLOSED: "Fechado" };
+export const archivedStages = Object.values(closed);
+
+export function linked(review, repo) {
+  return (
+    !!review?.project &&
+    review.repository === repo.name &&
+    review.project.toLowerCase() === repo.github?.toLowerCase()
+  );
+}
+
+export function unlisted(reviews, repo, entries, attempts = new Map()) {
+  const listed = new Set(entries.map(({ pull }) => pull.number));
+  const lastCheck = (r) =>
+    Math.max(Date.parse(r.githubCheckedAt) || 0, attempts.get(r.id) || 0);
+  return reviews
+    .filter(
+      (r) =>
+        linked(r, repo) && !closed[r.githubState] && !listed.has(r.prNumber),
+    )
+    .sort((a, b) => lastCheck(a) - lastCheck(b))
+    .slice(0, 3);
+}
+
 function classify(review, live) {
   if (!review)
     return ["Sem avaliação", live.pull.draft ? "Rascunho" : "Aberto no GitHub"];
@@ -69,7 +93,15 @@ export function buildRows(reviews, projects) {
     }
   }
   return Array.from(index.values(), (row) => {
-    const [stage, reason] = classify(row.review, row.live);
+    const state = row.live ? row.live.state : row.review?.githubState;
+    const archived = !!closed[state];
+    const [stage, reason] = archived
+      ? [closed[state], ""]
+      : classify(row.review, row.live);
+    const uncovered =
+      archived || stage === "Desatualizado" || stage === "A conferir"
+        ? 0
+        : row.review?.uncovered || 0;
     const pull = row.live?.pull;
     const title =
       pull?.title ||
@@ -77,7 +109,7 @@ export function buildRows(reviews, projects) {
       row.review?.file ||
       "Avaliação manual";
     const updated = pull?.updated || row.review?.recordedAt;
-    return { ...row, title, updated, stage, reason };
+    return { ...row, title, updated, stage, reason, archived, uncovered };
   }).sort(
     (a, b) =>
       stages.indexOf(a.stage) - stages.indexOf(b.stage) ||

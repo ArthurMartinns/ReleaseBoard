@@ -29,11 +29,15 @@ Você pode fazer esse teste sem conectar o GitHub.
 
 Você vai ver que o teste manual `guest-login` ficou pendente. É a regra de `src/auth/**` que exige esse teste. Clique em **Preencher teste manual** para registrar o resultado ou justificar por que ele não se aplica a essa mudança.
 
+Tente incluir `README.md` em outra linha e abra a prévia de novo. O aviso **1 arquivo sem regra** mostra o que ficou de fora das verificações.
+
 ## Usando com o GitHub
 
 Em **Repositórios → Editar regras**, preencha **Projeto no GitHub** com o nome do projeto, por exemplo `github/docs`. Depois abra **Pull requests** e escolha um PR para avaliar.
 
 A lista se atualiza a cada cinco minutos enquanto a tela está aberta e visível. Se houver um novo commit ou uma mudança nos checks, o painel sinaliza que a avaliação precisa ser revista.
+
+Quando o GitHub confirma que um PR avaliado foi fechado ou integrado, ele vai para **Encerrados**. O relatório continua no histórico.
 
 Para acessar repositórios privados, [configure a GitHub App](docs/guia-tecnico.md#github-app-e-oauth-local).
 
