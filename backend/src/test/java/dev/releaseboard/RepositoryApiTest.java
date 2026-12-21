@@ -30,6 +30,94 @@ class RepositoryApiTest {
     @MockitoBean GitHubApi github;
     @Autowired com.fasterxml.jackson.databind.ObjectMapper mapper;
 
+    @Test @WithMockUser("versioned")
+    void preservesTheFullConfigurationAndRejectsStaleDrafts() throws Exception {
+        String repo = "/api/repositories/" + UUID.randomUUID();
+        String rules = Files.readString(Path.of("examples/rules.json")).trim().replace("]", """
+                ,{"pattern":"docs/**","source":"CI","check":"docs"}]
+                """);
+        String pr = Files.readString(Path.of("examples/pr.json"));
+        String preview = "{\"rules\":" + rules + ",\"pr\":" + pr + "}";
+        http.perform(put(repo).param("expectedVersion","0").param("github","org/old")
+                .with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent()).andExpect(header().string("X-Rule-Version","1"));
+        http.perform(put(repo).param("expectedVersion","1").with(csrf()).contentType("application/json").content(rules))
+                .andExpect(header().string("X-Rule-Version","1"));
+        http.perform(post(repo+"/preview?expectedVersion=1").with(csrf()).contentType("application/json").content(preview))
+                .andExpect(status().isOk());
+        var saved = http.perform(post(repo+"/evaluations?expectedVersion=1")
+                .with(csrf()).contentType("application/json").content(pr))
+                .andExpect(jsonPath("$.version").value(1)).andExpect(jsonPath("$.findings.length()").value(2))
+                .andReturn().getResponse().getContentAsByteArray();
+        long id = mapper.readTree(saved).get("id").asLong();
+        String changed = rules.replace("guest-login","new-test");
+        http.perform(put(repo).with(csrf()).contentType("application/json").content(changed))
+                .andExpect(status().is(428));
+        http.perform(put(repo+"?expectedVersion=1").with(csrf()).contentType("application/json").content(changed))
+                .andExpect(header().string("X-Rule-Version","2"));
+        http.perform(put(repo+"?expectedVersion=2&github=org/new").with(csrf()).contentType("application/json").content(changed))
+                .andExpect(header().string("X-Rule-Version","3"));
+        http.perform(put(repo+"?expectedVersion=1").with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RULE_VERSION_CONFLICT"));
+        http.perform(post(repo+"/preview?expectedVersion=1").with(csrf()).contentType("application/json").content(preview))
+                .andExpect(status().isConflict());
+        http.perform(post(repo+"/preview?expectedVersion=3").with(csrf()).contentType("application/json").content(preview))
+                .andExpect(status().isConflict());
+        http.perform(post(repo+"/evaluations?expectedVersion=1").with(csrf()).contentType("application/json").content(pr))
+                .andExpect(status().isConflict());
+        http.perform(get(repo+"/versions").with(user("other"))).andExpect(status().isNotFound());
+        http.perform(get(repo+"/versions")).andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].version").value(3)).andExpect(jsonPath("$[0].github").value("org/new"))
+                .andExpect(jsonPath("$[1].author").value("versioned")).andExpect(jsonPath("$[1].recordedAt").isNotEmpty())
+                .andExpect(jsonPath("$[1].github").value("org/old")).andExpect(jsonPath("$[1].rules[1].check").value("new-test"));
+        http.perform(get("/api/history/"+id)).andExpect(jsonPath("$.ruleVersion.version").value(1))
+                .andExpect(jsonPath("$.ruleVersion.github").value("org/old"))
+                .andExpect(jsonPath("$.ruleVersion.rules[1].check").value("guest-login"))
+                .andExpect(jsonPath("$.ruleVersion.rules[2].check").value("docs"));
+        http.perform(get("/api/history")).andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test void onlyOneConcurrentWriterCanPublishTheNextVersion() throws Exception {
+        String repo = "/api/repositories/" + UUID.randomUUID();
+        String rules = Files.readString(Path.of("examples/rules.json"));
+        var owner = user("concurrent");
+        http.perform(put(repo).with(owner).with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var writes = java.util.List.of("first","second").stream().map(check -> pool.submit(() -> {
+                start.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                return http.perform(put(repo+"?expectedVersion=1").with(user("concurrent")).with(csrf())
+                        .contentType("application/json").content(rules.replace("guest-login",check)))
+                        .andReturn().getResponse().getStatus();
+            })).toList();
+            var results = new java.util.ArrayList<Integer>();
+            for (var write : writes) results.add(write.get(10, java.util.concurrent.TimeUnit.SECONDS));
+            results.sort(Integer::compareTo);
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(204,409), results);
+        }
+        http.perform(get(repo+"/versions").with(owner)).andExpect(jsonPath("$.length()").value(2));
+    }
+
+    @Test @WithMockUser("duringImport")
+    void rejectsChangesEvenIfTheSameRulesReturnDuringGitHubRead() throws Exception {
+        String repo = "/api/repositories/" + UUID.randomUUID();
+        String rules = Files.readString(Path.of("examples/rules.json"));
+        http.perform(put(repo).with(csrf()).contentType("application/json").content(rules))
+                .andExpect(status().isNoContent());
+        when(github.read("https://github.com/org/project/pull/42","duringImport")).thenAnswer(invocation -> {
+            http.perform(put(repo+"?expectedVersion=1").with(user("duringImport")).with(csrf())
+                    .contentType("application/json").content(rules.replace("guest-login","login")))
+                    .andExpect(status().isNoContent());
+            http.perform(put(repo+"?expectedVersion=2").with(user("duringImport")).with(csrf())
+                    .contentType("application/json").content(rules)).andExpect(status().isNoContent());
+            return mapper.readValue(imported, Evidence.PullRequest.class);
+        });
+        http.perform(post(repo+"/evaluations?expectedVersion=1").with(csrf()).contentType("application/json").content(imported))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RULE_VERSION_CONFLICT"));
+        http.perform(get("/api/history").with(user("duringImport"))).andExpect(jsonPath("$.length()").value(0));
+    }
+
     @Test @WithMockUser("monitor")
     @org.springframework.transaction.annotation.Transactional
     void monitorsOnlyOwnedProjectsAndKeepsHistoryIntact() throws Exception {
@@ -67,7 +155,7 @@ class RepositoryApiTest {
         for (String reason : java.util.List.of("HEAD","BASE","CI","UNAVAILABLE"))
             http.perform(post(path).with(csrf()).contentType("application/json").content(body))
                     .andExpect(jsonPath("$[0].change").value(reason));
-        http.perform(put(repo).with(csrf()).contentType("application/json").content(rules.replace("guest-login","login")))
+        http.perform(put(repo).param("expectedVersion","1").with(csrf()).contentType("application/json").content(rules.replace("guest-login","login")))
                 .andExpect(status().isNoContent());
         http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].rulesChanged").value(true));
         http.perform(get("/api/history")).andExpect(jsonPath("$.length()").value(2));
@@ -115,7 +203,7 @@ class RepositoryApiTest {
         http.perform(get("/api/pull-requests")).andExpect(jsonPath("$[0].githubState").value("MERGED"));
         http.perform(get("/api/history")).andExpect(jsonPath("$.length()").value(1));
         http.perform(get("/api/history/"+id)).andExpect(jsonPath("$.pr.github.title").value("Título antigo"));
-        http.perform(put(repo).param("github","org/other").with(csrf()).contentType("application/json").content(rules))
+        http.perform(put(repo).param("expectedVersion","1").param("github","org/other").with(csrf()).contentType("application/json").content(rules))
                 .andExpect(status().isNoContent());
         http.perform(post(path).with(csrf())).andExpect(status().isConflict());
         verify(github,times(4)).status(anyString(),anyInt(),anyString());
@@ -250,7 +338,7 @@ class RepositoryApiTest {
                 """;
         http.perform(post(repo+"/evaluations").with(csrf()).contentType("application/json").content(pr))
                 .andExpect(status().isConflict());
-        http.perform(put(repo).param("github","").with(csrf()).contentType("application/json").content(rules))
+        http.perform(put(repo).param("expectedVersion","1").param("github","").with(csrf()).contentType("application/json").content(rules))
                 .andExpect(status().isNoContent());
         http.perform(get("/api/repositories")).andExpect(jsonPath("$[0].github").doesNotExist());
     }

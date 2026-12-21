@@ -16,10 +16,13 @@ export async function api(path, csrf, data, method = "POST") {
       : {},
   );
   if (!res.ok) {
-    if (path.startsWith("github/") || path.endsWith("/evaluations")) {
+    if (path.startsWith("github/") || path.startsWith("repositories/")) {
       const error = await res.json().catch(() => null);
       if (error?.message)
-        throw Object.assign(Error(error.message), { status: res.status });
+        throw Object.assign(Error(error.message), {
+          status: res.status,
+          code: error.code,
+        });
     }
     const reason = {
       400:

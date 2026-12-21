@@ -31,6 +31,8 @@ Você vai ver que o teste manual `guest-login` ficou pendente. É a regra de `sr
 
 Tente incluir `README.md` em outra linha e abra a prévia de novo. O aviso **1 arquivo sem regra** mostra o que ficou de fora das verificações.
 
+Depois de registrar a avaliação, experimente editar uma regra. Em **Repositórios → Versões**, você pode comparar o que mudou. O relatório salvo continua mostrando as regras usadas naquele dia.
+
 ## Usando com o GitHub
 
 Em **Repositórios → Editar regras**, preencha **Projeto no GitHub** com o nome do projeto, por exemplo `github/docs`. Depois abra **Pull requests** e escolha um PR para avaliar.

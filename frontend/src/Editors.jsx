@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { FolderGit2, Plus, Trash2 } from "lucide-react";
 import { Report } from "./History";
+import { RuleChanges } from "./Versions";
 import GitHubImport from "./GitHubImport";
 import { changeResult } from "./review.mjs";
 
@@ -12,7 +13,7 @@ const exampleRules = [
   { pattern: "src/auth/**", source: "MANUAL", check: "guest-login" },
 ];
 
-export function Repositories({ repos, go, history }) {
+export function Repositories({ repos, go, history, showVersions }) {
   const [query, setQuery] = useState("");
   const rows = repos.filter((r) =>
     r.name.toLowerCase().includes(query.toLowerCase()),
@@ -51,10 +52,13 @@ export function Repositories({ repos, go, history }) {
               <p className="muted mt-2">
                 {repo.rules.length}{" "}
                 {repo.rules.length === 1 ? "regra" : "regras"} · {count}{" "}
-                {count === 1 ? "avaliação" : "avaliações"}
+                {count === 1 ? "avaliação" : "avaliações"} · v{repo.version}
               </p>
             </div>
             <div className="flex gap-2 flex-wrap">
+              <button className="btn" onClick={() => showVersions(repo.name)}>
+                Versões
+              </button>
               <button className="btn" onClick={() => go(4, { repo })}>
                 Editar regras
               </button>
@@ -223,11 +227,12 @@ export function RuleEditor({
       : (repo?.rules ?? [blankRule]),
   );
   const [github, setGithub] = useState(repo?.github ?? "");
+  const current = repos.find((r) => r.name === name);
+  const stale = current && current.version !== repo?.version;
   function submit(e) {
     e.preventDefault();
     execute(async () => {
-      if (!repo && repos.some((r) => r.name === name))
-        throw Error("Repositório existente. Use Editar regras.");
+      if (stale) throw Error("Carregue a versão atual antes de salvar.");
       if (!rules.length) throw Error("Adicione pelo menos uma regra.");
       const project = github
         .trim()
@@ -250,6 +255,7 @@ export function RuleEditor({
       if (repo && !confirm("Substituir as regras de " + name + "?")) return;
       await save({
         name,
+        version: repo?.version ?? 0,
         github: project,
         rules: rules.map((r) => ({
           ...r,
@@ -261,6 +267,26 @@ export function RuleEditor({
   }
   return (
     <form className="panel grid gap-6" onSubmit={submit}>
+      {stale && (
+        <section
+          role="alert"
+          className="border-l-2 border-amber-300 pl-4 wrap-anywhere"
+        >
+          <h2>Já existe uma versão mais recente · v{current.version}</h2>
+          <p className="muted mt-1">
+            Seu rascunho foi mantido. Veja o que mudou antes de carregar as
+            regras atuais.
+          </p>
+          {repo && <RuleChanges before={repo} after={current} />}
+          <button
+            type="button"
+            className="btn mt-3"
+            onClick={() => go(4, { repo: current })}
+          >
+            Carregar v{current.version}
+          </button>
+        </section>
+      )}
       <label>
         Repositório
         <input
@@ -292,7 +318,7 @@ export function RuleEditor({
         </span>
       </label>
       <div>
-        <h2>Regras de verificação</h2>
+        <h2>Regras de verificação{repo && " · v" + repo.version}</h2>
         <p className="muted mt-1">
           Use um arquivo exato ou termine o diretório com /** para incluir
           subpastas.
@@ -325,7 +351,9 @@ export function RuleEditor({
         }}
       />
       <div className="flex flex-wrap gap-3">
-        <button className="primary">Salvar regras</button>
+        <button className="primary" disabled={stale}>
+          Salvar regras
+        </button>
         <button className="btn" type="button" onClick={() => go(1)}>
           Cancelar
         </button>
@@ -372,11 +400,13 @@ export function Review({
   const [name, setName] = useState(initial.name ?? repos[0]?.name);
   const [draft, setDraft] = useState(() => draftFrom(initial.pr));
   const [report, setReport] = useState();
+  const repo = repos.find((r) => r.name === name);
+  const [reviewedVersion, setReviewedVersion] = useState(repo?.version);
+  const changedVersion = reviewedVersion !== repo?.version;
   const previewRef = useRef(null);
   useEffect(() => {
     if (report) previewRef.current?.scrollIntoView({ block: "nearest" });
   }, [report]);
-  const repo = repos.find((r) => r.name === name);
   if (!repo)
     return (
       <section className="panel">
@@ -411,12 +441,21 @@ export function Review({
         github: draft.github,
       };
       const data = await evaluate(name, pr, preview);
-      if (preview) setReport({ data, pr });
+      if (preview) {
+        setReviewedVersion(repo.version);
+        setReport({ data, pr });
+      }
     });
   }
   return (
     <div className="grid xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-5 items-start">
       <form className="panel grid gap-5" onSubmit={submit}>
+        {changedVersion && (
+          <p className="text-amber-200" role="alert">
+            As regras passaram de v{reviewedVersion} para v{repo.version}. Faça
+            uma nova prévia antes de registrar.
+          </p>
+        )}
         <div className="grid sm:grid-cols-[1fr_8rem] gap-3">
           <label>
             Repositório
@@ -434,6 +473,9 @@ export function Review({
                   return;
                 changed();
                 setReport(null);
+                setReviewedVersion(
+                  repos.find((r) => r.name === e.target.value)?.version,
+                );
                 setName(e.target.value);
                 setDraft(draftFrom());
               }}
@@ -557,16 +599,16 @@ export function Review({
           <button className="btn" value="preview">
             Prévia
           </button>
-          <button className="primary" value="save">
+          <button className="primary" value="save" disabled={changedVersion}>
             Registrar avaliação
           </button>
         </div>
       </form>
       <aside className="grid gap-4 min-w-0">
-        {report && (
+        {report && !changedVersion && (
           <>
             <p ref={previewRef} className="text-amber-300" role="status">
-              Prévia sem gravação
+              Prévia sem gravação · v{repo.version}
               {draft.github && " · O GitHub será consultado ao registrar."}
             </p>
             <Report
@@ -582,7 +624,9 @@ export function Review({
           </>
         )}
         <section className="panel wrap-anywhere">
-          <h2>Regras de {name}</h2>
+          <h2>
+            Regras de {name} · v{repo.version}
+          </h2>
           {repo.rules.map((r, i) => (
             <div key={i} className="mt-4 wrap-anywhere">
               <p>

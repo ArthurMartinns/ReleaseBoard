@@ -32,6 +32,8 @@ class LegacyImportTest {
                     sql.execute("lock table local_account, rb_repository, rb_evaluation in access exclusive mode");
                     copy(source,dest,"local_account","id,username,password_hash",0);
                     copy(source,dest,"rb_repository","name,rules",2);
+                    sql.execute("insert into rb_rule_version (repository_id, revision, rules, github) " +
+                            "select name, rule_version, rules, github from rb_repository");
                     copy(source,dest,"rb_evaluation","id,username,recorded_at,repository,pr_number,checks,pending,snapshot",8);
                     // Hibernate uses pooled sequences with allocationSize 50.
                     for (String table : new String[]{"local_account","rb_evaluation"}) {

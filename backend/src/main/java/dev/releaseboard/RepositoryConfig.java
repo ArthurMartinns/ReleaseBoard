@@ -17,6 +17,9 @@ class RepositoryConfig {
     @Column(length=140)
     private String github;
 
+    @Column(nullable = false)
+    private long ruleVersion = 1;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false)
     private List<Evidence.Rule> rules;
@@ -30,6 +33,14 @@ class RepositoryConfig {
     }
 
     String github() { return github; }
+
+    long version() { return ruleVersion; }
+
+    void revise(List<Evidence.Rule> rules, String github) {
+        this.rules = List.copyOf(rules);
+        this.github = github;
+        ruleVersion++;
+    }
 
     String shortName() {
         return name.substring(name.indexOf(':') + 1);

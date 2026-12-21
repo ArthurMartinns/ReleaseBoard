@@ -1,4 +1,4 @@
-# ReleaseBoard em 20 de dezembro de 2026
+# ReleaseBoard em 21 de dezembro de 2026
 
 ## O problema central
 
@@ -15,8 +15,9 @@ Uma mudança em `src/auth/**` pode ter CI verde e continuar sem teste de login m
 | `9b2ac75` | Visibilidade de senhas nos formulários de acesso |
 | `f523a2b` | Conferência da revisão do GitHub ao salvar e dispensa justificada de verificações manuais |
 | `fd1799d` | Central de PRs, comparação com o GitHub e fila de prioridades no painel |
+| `ccb5032` a `c672bfa` | Acompanhamento de encerramentos e reaberturas, identificação de arquivos sem regra e criação de regras pelo relatório |
 
-O ciclo atual separa os PRs encerrados dos que ainda precisam de atenção e mostra quais arquivos ficaram fora das regras.
+O ciclo atual registra as versões das regras e protege a edição e a avaliação contra alterações concorrentes.
 
 ## Arquitetura e regras
 
@@ -35,11 +36,14 @@ O ciclo atual separa os PRs encerrados dos que ainda precisam de atenção e mos
 - A migração V6 separa o último estado observado no GitHub do relatório da avaliação. Apenas PRs com fechamento ou integração confirmados saem dos indicadores. Os demais continuam na fila mesmo que a consulta falhe.
 - Um PR pode passar em todas as verificações exigidas e ainda incluir arquivos sem regra. A prévia e o relatório mostram esses caminhos. No relatório, **Criar regra** abre um rascunho para o caminho exato quando o vínculo é compatível e o caminho ainda não tem regra. Depois de salvar, a central indica se a avaliação ficou desatualizada.
 
+- A migração V7 preserva o conjunto atual de cada repositório como versão 1. Autor e data das configurações anteriores ficam desconhecidos. Cada alteração posterior registra a conta, o horário, o vínculo e a lista completa de regras. Avaliações novas apontam para a versão usada. A comparação da central continua considerando apenas as regras aplicáveis ao PR.
+- Na edição, uma alteração concorrente preserva o rascunho e mostra as diferenças entre a versão de origem e a atual. Na avaliação, a interface exige uma nova prévia quando detecta a mudança. O servidor verifica a versão novamente dentro da transação que registra o relatório.
+
 ## Próximas prioridades
 
 | Ordem | Lacuna | Próximo avanço verificável |
 | --- | --- | --- |
-| 1 | Regras podem ser editadas em outra aba entre a prévia e o registro. O histórico preserva as regras acionadas, mas não todo o conjunto configurado. | Versionar a configuração, exigir a versão esperada na gravação pelo editor e testar edições concorrentes. |
+| 1 | A sincronização depende da aba aberta. | Avaliar um receptor de webhooks do GitHub com validação de assinatura, deduplicação e tratamento das entregas fora de ordem. Preservar a consulta local para quem não expõe o servidor. |
 | 2 | A consulta individual é limitada a três PRs por vínculo em cada sincronização. Um PR reaberto pode demorar a reaparecer se estiver fora das páginas carregadas. | Medir a cota consumida e o tempo até a confirmação por projeto. Avaliar consultas condicionais e ajustar a frequência. |
 | 3 | Trocar o vínculo de um repositório local pode agrupar PRs de origens distintas. | Definir uma identidade estável por projeto, preservando a navegação de registros legados. Hoje a comparação sinaliza a mudança de origem. |
 | 4 | O navegador recebe todos os resumos para calcular totais e filtrar o histórico. | Paginar no servidor com índice por conta e manter uma consulta separada para a última avaliação de cada PR. Verificar que os totais independem da página. |

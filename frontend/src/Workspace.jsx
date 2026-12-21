@@ -14,6 +14,7 @@ import GitHubConnection from "./GitHubConnection";
 import { api } from "./api";
 import { Recent, HistoryList, Report } from "./History";
 import PullRequests from "./PullRequests";
+import Versions from "./Versions";
 import { Repositories, RuleEditor, Review } from "./Editors";
 
 const pages = [
@@ -75,6 +76,17 @@ export default function Workspace({ session, logout }) {
       await task();
     } catch (e) {
       setError(e.message);
+      if (e.code === "RULE_VERSION_CONFLICT") {
+        try {
+          const repos = await api("repositories");
+          setData((prev) => ({ ...prev, repos }));
+          setError("");
+        } catch {
+          setError(
+            "As regras mudaram. Atualize os dados para consultar a versão atual.",
+          );
+        }
+      }
       window.scrollTo(0, 0);
     } finally {
       setBusy(false);
@@ -85,12 +97,27 @@ export default function Workspace({ session, logout }) {
       go(5, { detail: await api("history/" + row.id), row }, true),
     );
   }
+  function showVersions(name) {
+    execute(async () => {
+      const versions = await api("repositories/" + name + "/versions");
+      const { version, github, rules } = versions[0];
+      setData((prev) => ({
+        ...prev,
+        repos: prev.repos.map((repo) =>
+          repo.name === name ? { name, version, github, rules } : repo,
+        ),
+      }));
+      go(8, { name, versions }, true);
+    });
+  }
   async function save(repo) {
     await api(
       "repositories/" +
         repo.name +
         "?github=" +
-        encodeURIComponent(repo.github),
+        encodeURIComponent(repo.github) +
+        "&expectedVersion=" +
+        repo.version,
       session.csrf,
       repo.rules,
       "PUT",
@@ -102,7 +129,11 @@ export default function Workspace({ session, logout }) {
   async function evaluate(name, pr, preview) {
     const repo = data.repos.find((r) => r.name === name);
     const report = await api(
-      "repositories/" + name + (preview ? "/preview" : "/evaluations"),
+      "repositories/" +
+        name +
+        (preview ? "/preview" : "/evaluations") +
+        "?expectedVersion=" +
+        repo.version,
       session.csrf,
       preview ? { rules: repo.rules, pr } : pr,
     );
@@ -128,7 +159,11 @@ export default function Workspace({ session, logout }) {
       setError("");
     },
   };
-  const active = screen.id === 4 ? 1 : screen.id === 5 ? 3 : screen.id;
+  const active = [4, 8].includes(screen.id)
+    ? 1
+    : screen.id === 5
+      ? 3
+      : screen.id;
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
       <aside className="lg:sticky lg:top-0 lg:h-dvh bg-zinc-900/60 border-b lg:border-r border-zinc-800 px-4 py-5 flex flex-col">
@@ -167,7 +202,9 @@ export default function Workspace({ session, logout }) {
                 ? screen.repo
                   ? "Editar regras"
                   : "Novo repositório"
-                : "Detalhes da avaliação")}
+                : screen.id === 8
+                  ? "Versões das regras"
+                  : "Detalhes da avaliação")}
           </h1>
           {[0, 1, 7].includes(screen.id) && data && (
             <button
@@ -214,7 +251,12 @@ export default function Workspace({ session, logout }) {
               />
             )}
             {screen.id === 0 && <Recent {...props} />}
-            {screen.id === 1 && <Repositories {...props} />}
+            {screen.id === 1 && (
+              <Repositories {...props} showVersions={showVersions} />
+            )}
+            {screen.id === 8 && (
+              <Versions name={screen.name} versions={screen.versions} go={go} />
+            )}
             {screen.id === 2 && (
               <Review
                 {...props}
@@ -226,6 +268,7 @@ export default function Workspace({ session, logout }) {
             {screen.id === 3 && <HistoryList {...props} />}
             {screen.id === 4 && (
               <RuleEditor
+                key={screen.repo?.version ?? 0}
                 {...props}
                 repo={screen.repo}
                 pattern={screen.pattern}

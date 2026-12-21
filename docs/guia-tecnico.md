@@ -65,6 +65,17 @@ O servidor rejeita dispensas em `ci` e justificativas vazias (400). Cada resumo 
 
 A sessão é obrigatória. O GET em `/api/repositories` lista os repositórios da conta e `/api/repositories/{name}` retorna as regras. O POST em `/api/repositories/{name}/preview` recebe `rules` e `pr` sem salvar. A nota opcional `note` aceita até 2.000 caracteres no PR. Cada revisão guarda o autor, o horário e a nota. A reavaliação inicia com a nota em branco. O GET em `/api/history` lista resumos do mais recente ao mais antigo e `/api/history/{id}` retorna o relatório e a avaliação anterior do mesmo PR, quando houver. A interface destaca mudanças nas exigências, nos resultados e nas referências.
 
+## Versões das regras
+
+Em **Repositórios → Versões**, escolha uma versão e use **Comparar com** para selecionar uma anterior. A comparação destaca regras removidas e adicionadas, mudanças de ordem e o vínculo com o GitHub. Alterar o nome, a fonte ou o padrão de uma verificação aparece como remoção da regra antiga e inclusão da nova.
+
+Cada repositório da conta possui uma sequência própria. A migração V7 copia a configuração existente para a versão 1, sem inventar data ou autor. As avaliações anteriores conservam os resultados e as regras acionadas na época. Nas novas, o detalhe inclui `ruleVersion` com a configuração completa usada, inclusive regras que nenhum arquivo acionou.
+
+- `GET /api/repositories` informa a versão atual no campo `version`. `GET /api/repositories/{name}/versions` devolve a lista da mais recente para a mais antiga, com autor, data, regras e projeto vinculado.
+- Para criar, envie `PUT /api/repositories/{name}?expectedVersion=0`. Para alterar, substitua o zero pela versão que serviu de base para a edição. O PUT retorna 204 com `X-Rule-Version`. Salvar sem alterações mantém a versão. Omitir o parâmetro permite criar ou repetir a configuração atual. Uma alteração de configuração existente sem a versão retorna 428.
+- O editor envia `?expectedVersion=N` nos POSTs de prévia e registro. A prévia também confere a lista fornecida. Chamadas sem o parâmetro continuam aceitando prévias avulsas e avaliações com a configuração atual. O registro confere a versão de novo após a leitura do GitHub, dentro da transação de gravação.
+- Uma versão divergente retorna 409 com `code: RULE_VERSION_CONFLICT`. O rascunho permanece na tela. No editor de regras, compare as mudanças antes de carregar a versão atual. Ao avaliar um PR, refaça a prévia para liberar o registro.
+
 ## GitHub App e OAuth local
 
 1. Uma vez por servidor, na raiz do projeto, execute `node backend/github-setup.mjs`. Abra o link privado exibido no terminal em até 30 minutos. Confirme a criação de uma GitHub App privada na sua conta pessoal. Não compartilhe o link.
@@ -123,8 +134,15 @@ Invoke-RestMethod "$base/login" -WebSession $session -Method Post -Headers @{"X-
 $token = Invoke-RestMethod "$base/session" -WebSession $session
 $headers = @{"X-CSRF-TOKEN"=$token.csrf}
 $url = "$base/repositories/demo"
-Invoke-RestMethod $url -Method Put -WebSession $session -Headers $headers -ContentType application/json -InFile examples/rules.json
-Invoke-RestMethod "$url/evaluations" -Method Post -WebSession $session -Headers $headers -ContentType application/json -InFile examples/pr.json
+$repos = Invoke-RestMethod "$base/repositories" -WebSession $session
+$repo = $repos | Where-Object name -eq demo
+if ($repo) {
+    $version = $repo.version
+} else {
+    $saved = Invoke-WebRequest -UseBasicParsing "${url}?expectedVersion=0" -Method Put -WebSession $session -Headers $headers -ContentType application/json -InFile examples/rules.json
+    $version = [long]$saved.Headers["X-Rule-Version"]
+}
+Invoke-RestMethod "$url/evaluations?expectedVersion=$version" -Method Post -WebSession $session -Headers $headers -ContentType application/json -InFile examples/pr.json
 Invoke-RestMethod "$base/logout" -Method Post -WebSession $session -Headers $headers
 ```
 O PUT cria o repositório local ou substitui todas as regras (204). Use um identificador com letras ASCII, números, hífen ou sublinhado. A lista deve ser não vazia e sem duplicatas. Cada regra exige uma verificação. Para exigir duas, repita o padrão com fontes ou nomes diferentes.

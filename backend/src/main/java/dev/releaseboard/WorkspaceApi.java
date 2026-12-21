@@ -27,6 +27,9 @@ class Evaluation {
     @Column(length=12)
     String githubState;
     Instant githubCheckedAt;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "rule_version_id", updatable = false)
+    RuleVersion ruleVersion;
     @JdbcTypeCode(SqlTypes.JSON)
     Snapshot snapshot;
 
@@ -34,8 +37,9 @@ class Evaluation {
 
     protected Evaluation() {}
 
-    Evaluation(String username, Evidence.PullRequest pr, RepositoryApi.Report report) {
+    Evaluation(String username, Evidence.PullRequest pr, RepositoryApi.Report report, RuleVersion ruleVersion) {
         this.username = username;
+        this.ruleVersion = ruleVersion;
         recordedAt = Instant.now();
         repository = report.repository();
         prNumber = pr.number();
@@ -89,12 +93,12 @@ class WorkspaceApi {
         this.evaluations = evaluations;
     }
 
-    record Repo(String name, List<Evidence.Rule> rules, String github) {}
+    record Repo(String name, List<Evidence.Rule> rules, String github, long version) {}
 
     @GetMapping("/api/repositories")
     List<Repo> repositories(Principal owner) {
         return repositories.findByNameStartingWithOrderByName(owner.getName() + ":")
-                .stream().map(r -> new Repo(r.shortName(), r.rules(), r.github())).toList();
+                .stream().map(r -> new Repo(r.shortName(), r.rules(), r.github(), r.version())).toList();
     }
 
     @GetMapping("/api/history")
@@ -104,9 +108,10 @@ class WorkspaceApi {
 
     record Previous(Long id, Instant recordedAt, List<Evidence.Finding> findings, Evidence.GitHub github) {}
     record Detail(Evidence.PullRequest pr, RepositoryApi.Report report, String author,
-                  Instant recordedAt, Previous previous, boolean githubVerified) {}
+                  Instant recordedAt, Previous previous, boolean githubVerified, RuleVersion.Detail ruleVersion) {}
 
     @GetMapping("/api/history/{id}")
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
     Detail detail(@PathVariable Long id, Principal owner) {
         var current = evaluations.findByIdAndUsername(id, owner.getName())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
@@ -115,6 +120,7 @@ class WorkspaceApi {
                 .map(e -> new Previous(e.id, e.recordedAt, e.snapshot.report().findings(), e.snapshot.pr().github()))
                 .orElse(null);
         return new Detail(current.snapshot.pr(), current.snapshot.report(), current.username,
-                current.recordedAt, previous, current.snapshot.githubVerified());
+                current.recordedAt, previous, current.snapshot.githubVerified(),
+                current.ruleVersion == null ? null : current.ruleVersion.detail());
     }
 }

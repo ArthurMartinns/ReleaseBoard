@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Origin } from "./GitHubImport";
+import { RuleSnapshot } from "./Versions";
 import {
   canSuggestRule,
   status,
@@ -192,6 +193,7 @@ function Comparison({ previous, findings, github, open }) {
 
 export function Report({
   report,
+  ruleVersion,
   repo,
   pr,
   go,
@@ -229,6 +231,7 @@ export function Report({
               : " · Dados informados manualmente"}
           </p>
         )}
+        {recordedAt && <RuleSnapshot version={ruleVersion} />}
         {counts.checks > 0 && (
           <dl className="flex gap-x-6 gap-y-2 flex-wrap my-4 tabular-nums">
             {[
