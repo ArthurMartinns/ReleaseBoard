@@ -43,9 +43,11 @@ class Security {
 
     @Bean SecurityFilterChain chain(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(auth -> auth
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/github/webhook").permitAll()
                 .requestMatchers("/", "/index.html", "/assets/**", "/error",
                         "/api/session", "/api/register").permitAll()
                 .anyRequest().authenticated())
+            .csrf(csrf -> csrf.ignoringRequestMatchers("/api/github/webhook"))
             .requestCache(cache -> cache.disable())
             .exceptionHandling(e -> e.authenticationEntryPoint((req,res,ex) -> res.setStatus(401)))
             .formLogin(login -> login.loginProcessingUrl("/api/login")

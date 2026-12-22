@@ -13,6 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/repositories/{name:[a-zA-Z0-9_-]+}")
 class RepositoryApi {
+    private final GitHubHooks hooks;
     private final Repositories repositories;
 
     private final Evaluations evaluations;
@@ -21,7 +22,8 @@ class RepositoryApi {
     private final TransactionTemplate transaction;
 
     RepositoryApi(Repositories repositories, Evaluations evaluations, GitHubApi githubApi,
-                  RuleVersions versions, TransactionTemplate transaction) {
+                  RuleVersions versions, TransactionTemplate transaction, GitHubHooks hooks) {
+        this.hooks = hooks;
         this.repositories = repositories;
         this.evaluations = evaluations;
         this.githubApi = githubApi;
@@ -69,6 +71,7 @@ class RepositoryApi {
                     throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED);
                 config.revise(rules, project);
                 versions.save(new RuleVersion(id, config, owner.getName()));
+                hooks.rulesChanged(owner.getName(), name, project);
             }
             return config.version();
         });
@@ -136,6 +139,7 @@ class RepositoryApi {
             var version = versions.findByRepositoryIdAndRevision(id, checkedVersion).orElseThrow();
             var report = new Report(name, verified.number(), Evidence.evaluate(latest.rules(), verified));
             var saved = evaluations.save(new Evaluation(owner.getName(), verified, report, version));
+            hooks.reviewed(owner.getName(), name, verified);
             return new SavedReport(name, verified.number(), report.findings(), saved.id, checkedVersion);
         });
     }

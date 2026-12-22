@@ -241,6 +241,7 @@ class GitHubApi {
                 long id = run.path("id").asLong();
                 if (id<=0 || !ids.add(id) || name.isBlank() || !sha.equals(run.path("head_sha").asText()))
                     throw incomplete();
+                if (name.startsWith("ReleaseBoard #")) continue;
                 Outcome outcome = switch (run.path("conclusion").asText()) {
                     case "success" -> Outcome.PASSED;
                     case "failure","timed_out","startup_failure" -> Outcome.FAILED;
