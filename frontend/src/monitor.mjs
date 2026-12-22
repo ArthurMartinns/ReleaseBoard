@@ -47,6 +47,8 @@ function classify(review, live) {
     return ["Sem avaliação", live.pull.draft ? "Rascunho" : "Aberto no GitHub"];
   if (review.rulesChanged)
     return ["Desatualizado", "Regras aplicáveis mudaram"];
+  if (!live && reasons[review.githubChange])
+    return ["Desatualizado", reasons[review.githubChange]];
   if (live && live.reviewId === review.id && reasons[live.change])
     return ["Desatualizado", reasons[live.change]];
   if (

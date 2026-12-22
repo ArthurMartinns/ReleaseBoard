@@ -12,6 +12,12 @@ const review = {
 const entry = { pull: { number: 12, title: "Corrigir login" }, reviewId: 8 };
 const project = { repository: "api", project: "Org/API", entries: [entry] };
 
+test("A mudança detectada pelo webhook aparece até a próxima leitura ao vivo", () => {
+  const stale = { ...review, githubChange: "HEAD" };
+  assert.equal(buildRows([stale], [])[0].stage, "Desatualizado");
+  assert.notEqual(buildRows([stale], [project])[0].stage, "Desatualizado");
+});
+
 test("Encerramento confirmado sai da fila até o PR reaparecer aberto", () => {
   const saved = { ...review, githubState: "CLOSED", rulesChanged: true };
   const archived = buildRows([saved], [])[0];

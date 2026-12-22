@@ -25,7 +25,7 @@ class PullRequestApi {
     record Check(String check, Source source, State state) {}
     record Review(long id, String repository, int prNumber, Instant recordedAt, String project,
                   String title, String file, List<Check> results, boolean rulesChanged,
-                  int uncovered, String githubState, Instant githubCheckedAt) {}
+                  int uncovered, String githubState, Instant githubCheckedAt, String githubChange) {}
 
     @GetMapping("/api/pull-requests")
     List<Review> latest(Principal owner) {
@@ -45,7 +45,7 @@ class PullRequestApi {
             return new Review(e.id, e.repository, e.prNumber, e.recordedAt,
                     origin == null ? null : origin.repository(), origin == null ? null : origin.title(),
                     pr.files().isEmpty() ? null : pr.files().getFirst(), checks, changed,
-                    pr.files().size() - covered.size(), e.githubState, e.githubCheckedAt);
+                    pr.files().size() - covered.size(), e.githubState, e.githubCheckedAt, e.githubChange);
         }).toList();
     }
 
@@ -69,14 +69,14 @@ class PullRequestApi {
             throw new GitHubApi.Failure(409, "Confira o projeto vinculado antes de consultar o PR.");
         var checkedAt = Instant.now();
         var status = github.status(origin.repository(), saved.prNumber, user);
-        observe(saved, status.state(), checkedAt);
-        if (status.state() != GitHubApi.Lifecycle.OPEN)
-            return new Live(status.pull(), saved.id, null, status.state());
-        return compare(config.github(), status.pull(), saved);
+        var live = status.state() == GitHubApi.Lifecycle.OPEN ? compare(config.github(), status.pull(), saved)
+                : new Live(status.pull(), saved.id, null, status.state());
+        observe(saved, status.state(), checkedAt, live.change());
+        return live;
     }
 
-    private void observe(Evaluation saved, GitHubApi.Lifecycle state, Instant checkedAt) {
-        if (evaluations.observe(saved.id, saved.username, state.name(), checkedAt) == 0)
+    private void observe(Evaluation saved, GitHubApi.Lifecycle state, Instant checkedAt, String change) {
+        if (evaluations.observe(saved.id, saved.username, state.name(), checkedAt, change) == 0)
             throw new GitHubApi.Failure(409, "Há uma consulta mais recente. Sincronize novamente.");
     }
 
@@ -98,13 +98,18 @@ class PullRequestApi {
         return page.stream().map(pull -> {
             var saved = reviews.get(pull.number());
             var live = compare(repo.github(), pull, saved);
-            if (live.reviewId() != null && saved.githubState != null && !"OPEN".equals(saved.githubState))
-                observe(saved, GitHubApi.Lifecycle.OPEN, checkedAt);
+            if (live.reviewId() != null && (!"OPEN".equals(saved.githubState)
+                    || !java.util.Objects.equals(saved.githubChange, live.change())))
+                observe(saved, GitHubApi.Lifecycle.OPEN, checkedAt, live.change());
             return live;
         }).toList();
     }
 
     private Live compare(String project, GitHubApi.Item pull, Evaluation saved) {
+        return compare(project, pull, saved, null);
+    }
+
+    Live compare(String project, GitHubApi.Item pull, Evaluation saved, PullRequest refreshed) {
         if (saved == null) return new Live(pull, null, null);
         var pr = saved.snapshot.pr();
         var origin = pr.github();
@@ -117,7 +122,7 @@ class PullRequestApi {
                 .filter(f -> f.rule().source() == Source.CI).toList();
         if (ci.isEmpty()) return new Live(pull, saved.id, null);
         try {
-            var current = github.refreshChecks(pr, saved.username);
+            var current = refreshed == null ? github.refreshChecks(pr, saved.username) : refreshed;
             var results = Evidence.evaluate(ci.stream().map(Finding::rule).toList(), current);
             return new Live(pull, saved.id, ci.equals(results) ? null : "CI");
         } catch (GitHubApi.Failure unavailable) {
