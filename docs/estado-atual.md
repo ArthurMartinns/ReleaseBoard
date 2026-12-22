@@ -43,7 +43,7 @@ O ciclo atual registra as versões das regras e protege a edição e a avaliaç�
 
 | Ordem | Lacuna | Próximo avanço verificável |
 | --- | --- | --- |
-| 1 | A sincronização depende da aba aberta. | Avaliar um receptor de webhooks do GitHub com validação de assinatura, deduplicação e tratamento das entregas fora de ordem. Preservar a consulta local para quem não expõe o servidor. |
+| 1 | A V8 inclui [webhooks e Checks opcionais](webhooks.md) para um vínculo por instância, testados com GitHub simulado. | Validar eventos e permissões em um projeto piloto, incluindo PRs de forks e falhas de entrega. |
 | 2 | A consulta individual é limitada a três PRs por vínculo em cada sincronização. Um PR reaberto pode demorar a reaparecer se estiver fora das páginas carregadas. | Medir a cota consumida e o tempo até a confirmação por projeto. Avaliar consultas condicionais e ajustar a frequência. |
 | 3 | Trocar o vínculo de um repositório local pode agrupar PRs de origens distintas. | Definir uma identidade estável por projeto, preservando a navegação de registros legados. Hoje a comparação sinaliza a mudança de origem. |
 | 4 | O navegador recebe todos os resumos para calcular totais e filtrar o histórico. | Paginar no servidor com índice por conta e manter uma consulta separada para a última avaliação de cada PR. Verificar que os totais independem da página. |

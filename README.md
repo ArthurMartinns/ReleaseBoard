@@ -43,6 +43,8 @@ Quando o GitHub confirma que um PR avaliado foi fechado ou integrado, ele vai pa
 
 Para acessar repositórios privados, [configure a GitHub App](docs/guia-tecnico.md#github-app-e-oauth-local).
 
+Para monitorar PRs com a aba fechada ou publicar resultados no GitHub, veja [Webhooks e GitHub Checks](docs/webhooks.md). Ambos começam desligados.
+
 ## Desenvolvimento
 
 O backend usa Java e Spring Boot. A interface usa React, Vite e Tailwind CSS. Para rodar os testes das duas partes e gerar o JAR, execute `mvn verify` em `backend/`.
